@@ -5,6 +5,7 @@ local assdraw = require "mp.assdraw"
 local utils = require "mp.utils"
 
 mp.set_property_native("osc", false)
+mp.set_property_native("title-bar", false)
 
 local overlay = mp.create_osd_overlay("ass-events")
 local visible, menu, settings, volume_popup = true, false, false, false
@@ -166,8 +167,21 @@ end
 
 local function open_file()
     menu = false
-    mp.command_native_async({name="subprocess", playback_only=false, capture_stdout=true,
-        args={"zenity", "--file-selection", "--title=Open File", "--file-filter=Videos | *.mp4 *.mkv *.webm *.avi *.mov *.m4v", "--file-filter=All files | *"}},
+    local args
+    local is_windows = package.config:sub(1,1) == '\\'
+    if is_windows then
+        args = {"powershell", "-NoProfile", "-Command", "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Filter = 'Videos|*.mp4;*.mkv;*.webm;*.avi;*.mov;*.m4v|All Files|*.*'; if($d.ShowDialog() -eq 'OK') { $d.FileName }"}
+    elseif os.execute("command -v zenity >/dev/null") then
+        args = {"zenity", "--file-selection", "--title=Open File", "--file-filter=Videos | *.mp4 *.mkv *.webm *.avi *.mov *.m4v", "--file-filter=All files | *"}
+    elseif os.execute("command -v kdialog >/dev/null") then
+        args = {"kdialog", "--title", "Open File", "--getopenfilename", ".", "Videos (*.mp4 *.mkv *.webm *.avi *.mov *.m4v);;All Files (*.*)"}
+    elseif os.execute("command -v osascript >/dev/null") then
+        args = {"osascript", "-e", 'POSIX path of (choose file of type {"mp4", "mkv", "webm", "avi", "mov", "m4v"})'}
+    else
+        mp.osd_message("No file chooser found", 3)
+        return
+    end
+    mp.command_native_async({name="subprocess", playback_only=false, capture_stdout=true, args=args},
         function(success, result)
             if success and result and result.status == 0 then
                 local path = (result.stdout or ""):gsub("[\r\n]+$", "")

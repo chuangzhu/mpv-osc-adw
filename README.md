@@ -12,15 +12,16 @@ cp osc-adw.lua ~/.config/mpv/scripts/
 ```
 
 Dependencies: [adwaita-fonts](https://gitlab.gnome.org/GNOME/adwaita-fonts),
-and [`zenity`](https://gitlab.gnome.org/GNOME/zenity) for `Open…` file chooser.
+and [`zenity`](https://gitlab.gnome.org/GNOME/zenity) or `kdialog` for `Open…` file chooser on Linux.
 
 Recommended mpv settings:
 
 ```
 keepaspect-window=no
+keep-open=yes
 ```
 
-Recommended GNOME Shell extension: [Rounded Window Corners Reborn](https://extensions.gnome.org/extension/7048/rounded-window-corners-reborn/)
+Recommended GNOME Shell extension: [Rounded Window Corners Reborn](https://extensions.gnome.org/extension/7048/rounded-window-corners-reborn/).
 
 Recommended niri settings:
 
@@ -41,6 +42,10 @@ window-rule {
     }
 }
 ```
+
+Recommended KDE Plasma settings: Colors & Themes > Window Decorations > Edit > Window-Specific Overrides > Add > Regular expression to match: mpv, Hide window title bar: yes > OK > Apply.
+
+Recommended mpv settings for macOS: `border=no`.
 
 ## Gestures
 
