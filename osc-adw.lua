@@ -34,8 +34,8 @@ local L = {
     transport_spacing = 72,
     button = {radius = 20, size = 20},
     popover = {margin = 25, gap = 4, arrow = 11, pad = 8, radius = 14},
-    row = {h = 40, radius = 9, inset = 14, sep = 12, heading = 32},
-    pill = {w = 76, h = 42, gap = 4, pad = 18},
+    row = {h = 40, radius = 9, inset = 14, sep = 16, heading = 44, heading_inset = 18, font = 22},
+    pill = {w = 87, h = 42, gap = 4, pad = 12},
 }
 
 -- ASS drawings transcribed from the 16x16 Adwaita symbolic SVG path data.
@@ -202,7 +202,7 @@ end
 
 local function heading(label)
     return {h=L.row.heading, draw=function(a,x1,y1,x2,y2)
-        text(a,label,x1+L.row.inset,(y1+y2)/2,18,4,true)
+        text(a,label,x1+L.row.heading_inset,(y1+y2)/2,L.row.font,4,true)
     end}
 end
 
@@ -210,21 +210,21 @@ local function menu_item(label,accel,action)
     return {h=L.row.h, draw=function(a,x1,y1,x2,y2)
         local cy=(y1+y2)/2
         highlight_box(a,label,x1,y1,x2,y2,L.row.radius,action)
-        text(a,label,x1+L.row.inset,cy,18,4,false)
-        if accel then text(a,accel,x2-L.row.inset,cy,16,6,false,90) end
+        text(a,label,x1+L.row.inset,cy,L.row.font,4,false)
+        if accel then text(a,accel,x2-L.row.inset,cy,L.row.font,6,false,90) end
     end}
 end
 
 -- Settings rows reserve a leading column for a check mark.  o.trailing, if
 -- given, draws right-aligned content ending at the x coordinate it is passed.
 local function settings_item(label,o)
-    local check=18
+    local check,chevron=18,20
     return {h=L.row.h, draw=function(a,x1,y1,x2,y2)
         local cy,left,right=(y1+y2)/2,x1+L.row.inset,x2-L.row.inset
         if o.action then highlight_box(a,label,x1,y1,x2,y2,L.row.radius,o.action) end
         if o.checked then shape(a,icon.check,left,cy-check/2,check,C.white,0,false) end
-        text(a,label,left+check+10,cy,18,4,false)
-        if o.chevron then shape(a,icon.go_next,right-12,cy-6,12,C.white,70,false) end
+        text(a,label,left+check+10,cy,L.row.font,4,false)
+        if o.chevron then shape(a,icon.go_next,right-chevron,cy-chevron/2,chevron,C.white,170,false) end
         if o.trailing then o.trailing(a,right,cy) end
     end}
 end
@@ -233,11 +233,11 @@ end
 local function pill_group(name,values,current,format,action)
     local P=L.pill
     local total=#values*(P.w+P.gap)-P.gap
-    return {h=P.h+8, w=total+2*P.pad, draw=function(a,x1,y1,x2,y2)
+    return {h=P.h+14, w=total+2*P.pad, draw=function(a,x1,y1,x2,y2)
         local cy,x=(y1+y2)/2,(x1+x2-total)/2
         for i,v in ipairs(values) do
             highlight_box(a,name..i,x,cy-P.h/2,x+P.w,cy+P.h/2,P.h/2,function() action(v) end,v==current)
-            text(a,format(v),x+P.w/2,cy,17,5,v==current)
+            text(a,format(v),x+P.w/2,cy,L.row.font,5,true)
             x=x+P.w+P.gap
         end
     end}
@@ -364,7 +364,7 @@ local function render()
         icon=icon.gear,action=function() toggle_popup("settings") end})
 
     if popup=="menu" then
-        popover(a,w,h,menu_button,"below",290,{
+        popover(a,w,h,menu_button,"below",295,{
             menu_item("New Window","Ctrl+N",function() mp.commandv("run","mpv","--player-operation-mode=pseudo-gui") end),
             menu_item("Open…","Ctrl+O",open_file),
             separator(),
@@ -398,7 +398,7 @@ local function render()
             separator(),
             heading("Playback Speed"),
             pill_group("speed",{0.5,1,1.25,1.5,2},mp.get_property_number("speed",1),
-                function(s) return string.format("%g×",s) end,
+                function(s) return (string.format("%g",s):gsub("^%d+$","%0.0")).."×" end,
                 function(s) mp.set_property_number("speed",s) end),
         })
     elseif popup=="volume" then
