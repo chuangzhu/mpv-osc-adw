@@ -180,6 +180,8 @@ local function highlight_box(a,name,x1,y1,x2,y2,radius,action,selected)
     add_box(name,x1,y1,x2,y2,action)
 end
 
+local function slider_knob(a,x,y) shadow_circle(a,x,y,12) end
+
 -- Horizontal slider; o.action receives the clicked position as a 0..1 fraction.
 local function slider(a,o)
     local fx=o.x1+(o.x2-o.x1)*o.value
@@ -242,8 +244,9 @@ local function pill_group(name,values,current,format,action)
 end
 
 -- A panel whose arrow points at anchor (an icon_button), opening on the given
--- side.  It is centered on the anchor where it fits and clamped to the window.
-local function popover(a,w,anchor,side,width,rows)
+-- side.  It is centered on the anchor where it fits and clamped to the window;
+-- when clamping vertically pulls it off the anchor, the arrow is dropped.
+local function popover(a,w,h,anchor,side,width,rows)
     local P=L.popover
     local height=2*P.pad
     for _,r in ipairs(rows) do
@@ -257,7 +260,9 @@ local function popover(a,w,anchor,side,width,rows)
     else
         tip=anchor.y-anchor.radius-P.gap; py=tip-P.arrow-height; base=py+height
     end
-    triangle(a,anchor.x-10,base,anchor.x,tip,anchor.x+10,base,C.panel,0)
+    local clamped=math.max(P.margin,math.min(py,h-P.margin-height))
+    if clamped==py then triangle(a,anchor.x-10,base,anchor.x,tip,anchor.x+10,base,C.panel,0) end
+    py=clamped
     round_rect(a,px,py,px+width,py+height,P.radius,C.panel,0)
     local y=py+P.pad
     for _,r in ipairs(rows) do r.draw(a,px+P.pad,y,px+width-P.pad,y+r.h); y=y+r.h end
@@ -347,7 +352,7 @@ local function render()
     shadow_text(a,title,L.margin,toolbar_y,26,4,true)
     slider(a,{name="seek",x1=L.margin,x2=w-L.margin,y=seek_y,hit=15,track_alpha=217,
         value=duration>0 and math.max(0,math.min(1,pos/duration)) or 0,
-        knob=function(a,x,y) shadow_circle(a,x,y,12) end,
+        knob=slider_knob,
         action=function(f) if duration>0 then mp.commandv("seek",duration*f,"absolute+exact") end end})
     shadow_text(a,fmt_time(pos),L.margin,time_y,18,7,true)
     shadow_text(a,fmt_time(duration),w-L.margin,time_y,18,9,true)
@@ -359,7 +364,7 @@ local function render()
         icon=icon.gear,action=function() toggle_popup("settings") end})
 
     if popup=="menu" then
-        popover(a,w,menu_button,"below",290,{
+        popover(a,w,h,menu_button,"below",290,{
             menu_item("New Window","Ctrl+N",function() mp.commandv("run","mpv","--player-operation-mode=pseudo-gui") end),
             menu_item("Open…","Ctrl+O",open_file),
             separator(),
@@ -373,7 +378,7 @@ local function render()
     elseif popup=="settings" then
         local repeat_on=mp.get_property("loop-file","no")=="inf"
         -- Width comes from the speed pills, the widest row.
-        popover(a,w,settings_button,"above",0,{
+        popover(a,w,h,settings_button,"above",0,{
             settings_item("Language",{chevron=true,action=function() mp.command("cycle audio") end}),
             settings_item("Subtitles",{chevron=true,action=function() mp.command("cycle sub") end}),
             separator(),
@@ -397,15 +402,15 @@ local function render()
                 function(s) mp.set_property_number("speed",s) end),
         })
     elseif popup=="volume" then
-        popover(a,w,volume_button,"above",250,{{h=62,draw=function(a,x1,y1,x2,y2)
+        popover(a,w,h,volume_button,"above",250,{{h=62,draw=function(a,x1,y1,x2,y2)
             local cy=(y1+y2)/2
-            local mute=icon_button(a,{name="mute",x=x1+22,y=cy,radius=20,size=21,shadow=false,
+            local mute=icon_button(a,{name="mute",x=x1+22,y=cy,radius=20,shadow=false,
                 icon=mp.get_property_native("mute") and icon.muted or icon.volume,
                 action=function() mp.command("cycle mute") end})
             local vol=math.min(100,mp.get_property_number("volume",100))
             slider(a,{name="volslider",x1=mute.x+mute.radius+25,x2=x2-L.row.inset,y=cy,hit=18,track_alpha=80,
                 value=vol/100,
-                knob=function(a,x,y) rect(a,x-7,y-7,x+7,y+7,C.white,0) end,
+                knob=slider_knob,
                 action=function(f) mp.set_property_number("volume",100*f) end})
         end}})
     end
