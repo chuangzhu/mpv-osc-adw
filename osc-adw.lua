@@ -32,7 +32,7 @@ local L = {
     toolbar_spacing = 46,
     transport_lift = 36,    -- transport row center, above the window center
     transport_spacing = 72,
-    button = {radius = 21, size = 20},
+    button = {radius = 20, size = 20},
     popover = {margin = 25, gap = 4, arrow = 11, pad = 8, radius = 14},
     row = {h = 40, radius = 9, inset = 14, sep = 12, heading = 32},
     pill = {w = 76, h = 42, gap = 4, pad = 18},
@@ -404,11 +404,11 @@ local function render()
     elseif popup=="volume" then
         popover(a,w,h,volume_button,"above",250,{{h=62,draw=function(a,x1,y1,x2,y2)
             local cy=(y1+y2)/2
-            local mute=icon_button(a,{name="mute",x=x1+22,y=cy,radius=20,shadow=false,
+            local mute=icon_button(a,{name="mute",x=x1+12+L.row.inset,y=cy,shadow=false,
                 icon=mp.get_property_native("mute") and icon.muted or icon.volume,
                 action=function() mp.command("cycle mute") end})
             local vol=math.min(100,mp.get_property_number("volume",100))
-            slider(a,{name="volslider",x1=mute.x+mute.radius+25,x2=x2-L.row.inset,y=cy,hit=18,track_alpha=80,
+            slider(a,{name="volslider",x1=mute.x+mute.radius+L.row.inset,x2=x2-L.row.inset-12/2,y=cy,hit=15,track_alpha=217,
                 value=vol/100,
                 knob=slider_knob,
                 action=function(f) mp.set_property_number("volume",100*f) end})
