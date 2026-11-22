@@ -8,14 +8,34 @@ mp.set_property_native("osc", false)
 mp.set_property_native("title-bar", false)
 
 local overlay = mp.create_osd_overlay("ass-events")
-local visible, menu, settings, volume_popup = true, false, false, false
-local hide_timer, tap_timer, volume_timer
+local visible = true
+local popup = nil -- "menu", "settings" or "volume" while that popover is open
+local hide_timer
 local last_tap = nil
 local hitboxes = {}
 
 local C = {
     white = "&HFFFFFF&", panel = "&H3A3636&", track = "&H99FFFFFF&",
     shadow = "&H000000&", selected = "&H4E4A4A&",
+}
+
+-- Layout metrics.  Every element is placed relative to a window edge, the
+-- window center, or the widget it belongs to, so each value is stated once.
+local L = {
+    edge = 30,              -- header button centers, inset from the corners
+    header_spacing = 50,    -- between adjacent header buttons
+    margin = 45,            -- left/right inset of the bottom bar
+    seek_y = 96,            -- seek bar, measured up from the window bottom
+    time_below = 22,        -- time labels' top edge, below the seek bar
+    toolbar_above = 41,     -- title/toolbar row center, above the seek bar
+    toolbar_inset = 54,     -- trailing toolbar button center, from the right edge
+    toolbar_spacing = 46,
+    transport_lift = 36,    -- transport row center, above the window center
+    transport_spacing = 72,
+    button = {radius = 21, size = 20},
+    popover = {margin = 25, gap = 4, arrow = 11, pad = 8, radius = 14},
+    row = {h = 40, radius = 9, inset = 14, sep = 12, heading = 32},
+    pill = {w = 76, h = 42, gap = 4, pad = 18},
 }
 
 -- ASS drawings transcribed from the 16x16 Adwaita symbolic SVG path data.
@@ -111,9 +131,13 @@ local function shadow_circle(a,cx,cy,r)
     circle(a,cx,cy,r,C.white,0,0)
 end
 
+local function mouse()
+    local x, y = mp.get_mouse_pos()
+    return x or -1, y or -1
+end
+
 local function is_hovered(x1,y1,x2,y2)
-    local x,y=mp.get_mouse_pos()
-    x,y=x or -1,y or -1
+    local x,y=mouse()
     return x>=x1 and x<=x2 and y>=y1 and y<=y2
 end
 
@@ -137,27 +161,117 @@ local function shade(a,w,h)
     blurred_rect(a,-80,h*.94,w+80,h+100,155,38)
 end
 
+-- Circular icon button centered on (o.x, o.y).  Returns o so popovers and
+-- neighbouring widgets can be positioned from it.
 local function icon_button(a,o)
-    local hit=o.hit or {o.x-o.radius-2,o.y-o.radius-2,o.x+o.radius+2,o.y+o.radius+2}
-    if is_hovered(hit[1],hit[2],hit[3],hit[4]) then
-        round_rect(a,o.x-o.radius,o.y-o.radius,o.x+o.radius,o.y+o.radius,
-            o.radius,o.hover_color or C.white,o.hover_alpha or 217)
+    o.radius=o.radius or L.button.radius
+    local r,hr,size=o.radius,o.hit_radius or o.radius+2,o.size or L.button.size
+    if is_hovered(o.x-hr,o.y-hr,o.x+hr,o.y+hr) then
+        round_rect(a,o.x-r,o.y-r,o.x+r,o.y+r,r,C.white,217)
     end
-    shape(a,o.icon,o.x-o.size/2,o.y-o.size/2,o.size,
-        o.color or C.white,o.alpha or 0,o.shadow)
-    add_box(o.name,hit[1],hit[2],hit[3],hit[4],o.action)
+    shape(a,o.icon,o.x-size/2,o.y-size/2,size,C.white,0,o.shadow)
+    add_box(o.name,o.x-hr,o.y-hr,o.x+hr,o.y+hr,o.action)
+    return o
 end
 
-local function mouse()
-    local x, y = mp.get_mouse_pos()
-    return x or -1, y or -1
+-- Rectangular hit area with a rounded highlight while hovered or selected.
+local function highlight_box(a,name,x1,y1,x2,y2,radius,action,selected)
+    if selected or is_hovered(x1,y1,x2,y2) then round_rect(a,x1,y1,x2,y2,radius,C.selected,0) end
+    add_box(name,x1,y1,x2,y2,action)
+end
+
+-- Horizontal slider; o.action receives the clicked position as a 0..1 fraction.
+local function slider(a,o)
+    local fx=o.x1+(o.x2-o.x1)*o.value
+    rect(a,o.x1,o.y-2,o.x2,o.y+2,C.track,o.track_alpha)
+    rect(a,o.x1,o.y-2,fx,o.y+2,C.white,0)
+    o.knob(a,fx,o.y)
+    add_box(o.name,o.x1,o.y-o.hit,o.x2,o.y+o.hit,function(mx) o.action((mx-o.x1)/(o.x2-o.x1)) end)
+end
+
+-- Popover rows: {h=height, w=minimum width (optional), draw=fn(a,x1,y1,x2,y2)}.
+-- popover() stacks them top to bottom and sizes itself around them.
+local function separator()
+    return {h=L.row.sep, draw=function(a,x1,y1,x2)
+        local y=y1+L.row.sep/2
+        rect(a,x1+2,y-1,x2-2,y,C.white,210)
+    end}
+end
+
+local function heading(label)
+    return {h=L.row.heading, draw=function(a,x1,y1,x2,y2)
+        text(a,label,x1+L.row.inset,(y1+y2)/2,18,4,true)
+    end}
+end
+
+local function menu_item(label,accel,action)
+    return {h=L.row.h, draw=function(a,x1,y1,x2,y2)
+        local cy=(y1+y2)/2
+        highlight_box(a,label,x1,y1,x2,y2,L.row.radius,action)
+        text(a,label,x1+L.row.inset,cy,18,4,false)
+        if accel then text(a,accel,x2-L.row.inset,cy,16,6,false,90) end
+    end}
+end
+
+-- Settings rows reserve a leading column for a check mark.  o.trailing, if
+-- given, draws right-aligned content ending at the x coordinate it is passed.
+local function settings_item(label,o)
+    local check=18
+    return {h=L.row.h, draw=function(a,x1,y1,x2,y2)
+        local cy,left,right=(y1+y2)/2,x1+L.row.inset,x2-L.row.inset
+        if o.action then highlight_box(a,label,x1,y1,x2,y2,L.row.radius,o.action) end
+        if o.checked then shape(a,icon.check,left,cy-check/2,check,C.white,0,false) end
+        text(a,label,left+check+10,cy,18,4,false)
+        if o.chevron then shape(a,icon.go_next,right-12,cy-6,12,C.white,70,false) end
+        if o.trailing then o.trailing(a,right,cy) end
+    end}
+end
+
+-- A centered row of pill toggles, one per value; the current one stays lit.
+local function pill_group(name,values,current,format,action)
+    local P=L.pill
+    local total=#values*(P.w+P.gap)-P.gap
+    return {h=P.h+8, w=total+2*P.pad, draw=function(a,x1,y1,x2,y2)
+        local cy,x=(y1+y2)/2,(x1+x2-total)/2
+        for i,v in ipairs(values) do
+            highlight_box(a,name..i,x,cy-P.h/2,x+P.w,cy+P.h/2,P.h/2,function() action(v) end,v==current)
+            text(a,format(v),x+P.w/2,cy,17,5,v==current)
+            x=x+P.w+P.gap
+        end
+    end}
+end
+
+-- A panel whose arrow points at anchor (an icon_button), opening on the given
+-- side.  It is centered on the anchor where it fits and clamped to the window.
+local function popover(a,w,anchor,side,width,rows)
+    local P=L.popover
+    local height=2*P.pad
+    for _,r in ipairs(rows) do
+        height=height+r.h
+        if r.w then width=math.max(width,r.w+2*P.pad) end
+    end
+    local px=math.max(P.margin,math.min(anchor.x-width/2,w-P.margin-width))
+    local tip,py,base
+    if side=="below" then
+        tip=anchor.y+anchor.radius+P.gap; py=tip+P.arrow; base=py
+    else
+        tip=anchor.y-anchor.radius-P.gap; py=tip-P.arrow-height; base=py+height
+    end
+    triangle(a,anchor.x-10,base,anchor.x,tip,anchor.x+10,base,C.panel,0)
+    round_rect(a,px,py,px+width,py+height,P.radius,C.panel,0)
+    local y=py+P.pad
+    for _,r in ipairs(rows) do r.draw(a,px+P.pad,y,px+width-P.pad,y+r.h); y=y+r.h end
+end
+
+local function toggle_popup(name)
+    popup=popup~=name and name or nil
 end
 
 local function schedule_hide()
     visible = true
     if hide_timer then hide_timer:kill() end
     hide_timer = mp.add_timeout(3, function()
-        if not menu and not settings and not volume_popup then
+        if not popup then
             visible = false
             hitboxes = {}
             overlay:remove()
@@ -166,7 +280,7 @@ local function schedule_hide()
 end
 
 local function open_file()
-    menu = false
+    popup = nil
     local args
     local is_windows = package.config:sub(1,1) == '\\'
     if is_windows then
@@ -195,125 +309,105 @@ local function render()
     local w, h = mp.get_osd_size()
     hitboxes = {}
     if w < 1 or h < 1 or not visible then overlay:remove(); return end
-    local a, bottom, cy = assdraw.ass_new(), h - 78, h/2 - 36
+    local a = assdraw.ass_new()
 
     -- Showtime's .shade: a quiet edge gradient that keeps white controls
     -- legible over bright video without dimming the middle of the picture.
     shade(a,w,h)
 
-    -- Header controls, anchored to corners and therefore invariant in pixels.
-    icon_button(a,{name="fullscreen",x=30,y=30,radius=21,size=20,
+    -- Header controls, anchored to the top corners.
+    local close_x=w-L.edge
+    icon_button(a,{name="fullscreen",x=L.edge,y=L.edge,
         icon=mp.get_property_native("fullscreen") and icon.restore or icon.fullscreen,
         action=function() mp.command("cycle fullscreen") end})
-    icon_button(a,{name="menu",x=w-80,y=30,radius=21,size=20,
-        icon=icon.menu,
-        action=function() menu=not menu; settings=false; volume_popup=false; render() end})
-    icon_button(a,{name="close",x=w-30,y=30,radius=15,size=20,
-        hit={w-30-23,30-23,w-30+23,30+23},icon=icon.close,action=function() mp.command("quit") end})
+    local menu_button=icon_button(a,{name="menu",x=close_x-L.header_spacing,y=L.edge,
+        icon=icon.menu,action=function() toggle_popup("menu") end})
+    icon_button(a,{name="close",x=close_x,y=L.edge,radius=15,hit_radius=L.button.radius+2,
+        icon=icon.close,action=function() mp.command("quit") end})
 
     -- Central transport controls.
-    icon_button(a,{name="rewind",x=w/2-72,y=cy,radius=31,size=24,
+    local cx,cy=w/2,h/2-L.transport_lift
+    icon_button(a,{name="rewind",x=cx-L.transport_spacing,y=cy,radius=31,size=24,
         icon=icon.rewind,
         action=function() mp.commandv("seek",-10,"relative+exact") end})
-    icon_button(a,{name="pause",x=w/2,y=cy,radius=42,size=38,
+    icon_button(a,{name="pause",x=cx,y=cy,radius=42,size=38,
         icon=mp.get_property_native("pause") and icon.play or icon.pause,
         action=function() mp.command("cycle pause") end})
-    icon_button(a,{name="forward",x=w/2+72,y=cy,radius=31,size=24,
+    icon_button(a,{name="forward",x=cx+L.transport_spacing,y=cy,radius=31,size=24,
         icon=icon.forward,
         action=function() mp.commandv("seek",10,"relative+exact") end})
 
-    local margin, duration = 45, mp.get_property_number("duration", 0)
+    -- Bottom bar: title and trailing buttons share one middle-aligned toolbar
+    -- row above the seek bar; the time labels sit below its two ends.
+    local duration = mp.get_property_number("duration", 0)
     local pos = mp.get_property_number("time-pos", 0)
     local title = mp.get_property("media-title", "Video"):gsub("%.[^%.]+$", "")
-    -- Title and trailing buttons share one middle-aligned toolbar row.
-    shadow_text(a, title, margin, bottom-59, 26, 4, true)
-    local x1, x2, sy = margin, w-margin, bottom-18
-    rect(a,x1,sy-2,x2,sy+2,C.track,217)
-    local p = duration > 0 and math.max(0,math.min(1,pos/duration)) or 0
-    rect(a,x1,sy-2,x1+(x2-x1)*p,sy+2,C.white,0)
-    shadow_circle(a,x1+(x2-x1)*p,sy,12)
-    add_box("seek",x1,sy-15,x2,sy+15,function(mx) if duration>0 then mp.commandv("seek",duration*(mx-x1)/(x2-x1),"absolute+exact") end end)
-    shadow_text(a,fmt_time(pos),margin,bottom+4,18,7,true)
-    shadow_text(a,fmt_time(duration),w-margin,bottom+4,18,9,true)
-    icon_button(a,{name="volume",x=w-100.5,y=bottom-59.5,radius=21,size=20,
-        hit={w-120,bottom-85,w-77,bottom-45},icon=mp.get_property_native("mute") and icon.muted or icon.volume,
-        action=function() volume_popup=not volume_popup; settings=false; menu=false; render() end})
-    icon_button(a,{name="settings",x=w-54.5,y=bottom-59.5,radius=21,size=20,
-        hit={w-80,bottom-85,w-37,bottom-45},icon=icon.gear,
-        action=function() settings=not settings; menu=false; volume_popup=false; render() end})
+    local seek_y=h-L.seek_y
+    local toolbar_y,time_y=seek_y-L.toolbar_above,seek_y+L.time_below
+    shadow_text(a,title,L.margin,toolbar_y,26,4,true)
+    slider(a,{name="seek",x1=L.margin,x2=w-L.margin,y=seek_y,hit=15,track_alpha=217,
+        value=duration>0 and math.max(0,math.min(1,pos/duration)) or 0,
+        knob=function(a,x,y) shadow_circle(a,x,y,12) end,
+        action=function(f) if duration>0 then mp.commandv("seek",duration*f,"absolute+exact") end end})
+    shadow_text(a,fmt_time(pos),L.margin,time_y,18,7,true)
+    shadow_text(a,fmt_time(duration),w-L.margin,time_y,18,9,true)
+    local settings_x=w-L.toolbar_inset
+    local volume_button=icon_button(a,{name="volume",x=settings_x-L.toolbar_spacing,y=toolbar_y,
+        icon=mp.get_property_native("mute") and icon.muted or icon.volume,
+        action=function() toggle_popup("volume") end})
+    local settings_button=icon_button(a,{name="settings",x=settings_x,y=toolbar_y,
+        icon=icon.gear,action=function() toggle_popup("settings") end})
 
-    if menu then
-        local pw, ph, px, py = 290, 296, w-315, 68
-        triangle(a,w-90,py,w-80,py-11,w-70,py,C.panel,0)
-        round_rect(a,px,py,px+pw,py+ph,14,C.panel,0)
-        local items={
-            {"New Window","Ctrl+N",function() mp.commandv("run","mpv","--player-operation-mode=pseudo-gui") end},
-            {"Open…","Ctrl+O",open_file,"sep"},
-            {"Show in Files","",function() local path=mp.get_property("path"); if path then local dir=select(1,utils.split_path(path)); mp.commandv("run","xdg-open",dir) end end,"sep"},
-            {"Take Screenshot","Ctrl+Alt+S",function() mp.command("screenshot") end,"sep"},
-            {"Keyboard Shortcuts","Ctrl+?",function() mp.command("script-binding stats/display-page-4-toggle") end},
-            {"About Video Player","",function() mp.osd_message("mpv-osc-adw",3) end},
-        }
-        local yy=py+8
-        for i,it in ipairs(items) do
-            local y1,y2=yy,yy+40
-            if is_hovered(px+8,y1,px+pw-8,y2) then round_rect(a,px+8,y1,px+pw-8,y2,9,C.selected,0) end
-            text(a,it[1],px+22,y1+10,18,7,false)
-            if it[2]~="" then text(a,it[2],px+pw-18,y1+10,16,9,false,90) end
-            add_box("menu"..i,px+8,y1,px+pw-8,y2,it[3]); yy=y2
-            if it[4] then rect(a,px+10,yy+5,px+pw-10,yy+6,C.white,210); yy=yy+12 end
-        end
-    elseif settings then
-        -- Size the popover around the 80px-spaced speed buttons while keeping
-        -- its right edge and pointer anchored to the settings button.
-        local pw,ph,px,py=448,304,w-467,bottom-397
-        triangle(a,w-64,py+ph-2,w-54,py+ph+9,w-44,py+ph-2,C.panel,0)
-        round_rect(a,px,py,px+pw,py+ph,14,C.panel,0)
-        local function settings_row(name,y1,y2,action)
-            if is_hovered(px+8,py+y1,px+pw-10,py+y2) then round_rect(a,px+8,py+y1,px+pw-10,py+y2,9,C.selected,0) end
-            add_box(name,px+8,py+y1,px+pw-10,py+y2,action)
-        end
-        settings_row("language",8,43,function() mp.command("cycle audio") end)
-        settings_row("subtitles",44,82,function() mp.command("cycle sub") end)
+    if popup=="menu" then
+        popover(a,w,menu_button,"below",290,{
+            menu_item("New Window","Ctrl+N",function() mp.commandv("run","mpv","--player-operation-mode=pseudo-gui") end),
+            menu_item("Open…","Ctrl+O",open_file),
+            separator(),
+            menu_item("Show in Files",nil,function() local path=mp.get_property("path"); if path then local dir=select(1,utils.split_path(path)); mp.commandv("run","xdg-open",dir) end end),
+            separator(),
+            menu_item("Take Screenshot","Ctrl+Alt+S",function() mp.command("screenshot") end),
+            separator(),
+            menu_item("Keyboard Shortcuts","Ctrl+?",function() mp.command("script-binding stats/display-page-4-toggle") end),
+            menu_item("About Video Player",nil,function() mp.osd_message("mpv-osc-adw",3) end),
+        })
+    elseif popup=="settings" then
         local repeat_on=mp.get_property("loop-file","no")=="inf"
-        settings_row("repeat",94,135,function()
-            mp.set_property("loop-file",repeat_on and "no" or "inf")
-        end)
-        text(a,"Language",px+50,py+16,18,7,false)
-        shape(a,icon.go_next,px+pw-38,py+19,12,C.white,70,false)
-        text(a,"Subtitles",px+50,py+54,18,7,false)
-        shape(a,icon.go_next,px+pw-38,py+57,12,C.white,70,false)
-        rect(a,px+10,py+88,px+pw-10,py+89,C.white,210)
-        if repeat_on then shape(a,icon.check,px+24,py+106,18,C.white,0,false) end
-        text(a,"Repeat",px+50,py+106,18,7,false)
-        rect(a,px+10,py+140,px+pw-10,py+141,C.white,210)
-        text(a,"Rotate",px+50,py+159,18,7,false)
-        local rotate_left_x,rotate_right_x=px+pw-82,px+pw-38
-        icon_button(a,{name="rotate-left",x=rotate_left_x,y=py+167,radius=20,size=16,shadow=false,
-            icon=icon.rotate_left,
-            action=function() mp.commandv("add","video-rotate",-90) end})
-        icon_button(a,{name="rotate-right",x=rotate_right_x,y=py+167,radius=20,size=16,shadow=false,
-            icon=icon.rotate_right,
-            action=function() mp.commandv("add","video-rotate",90) end})
-        rect(a,px+10,py+193,px+pw-10,py+194,C.white,210)
-        text(a,"Playback Speed",px+28,py+207,18,7,true)
-        local speeds={0.5,1,1.25,1.5,2}; local current_speed=mp.get_property_number("speed",1)
-        for i,s in ipairs(speeds) do
-            local xx=px+63+(i-1)*80
-            if s==current_speed or is_hovered(xx-38,py+244,xx+38,py+286) then round_rect(a,xx-38,py+244,xx+38,py+286,21,C.selected,0) end
-            text(a,string.format("%g×",s),xx,py+265,17,5,s==current_speed)
-            add_box("speed"..i,xx-38,py+244,xx+38,py+286,function() mp.set_property_number("speed",s); render() end)
-        end
-    elseif volume_popup then
-        local px,py,pw,ph=w-280,bottom-172,250,78
-        triangle(a,w-110,py+ph,w-100,py+ph+11,w-90,py+ph,C.panel,0)
-        round_rect(a,px,py,px+pw,py+ph,14,C.panel,0)
-        icon_button(a,{name="mute",x=px+30.5,y=py+38.5,radius=20,size=21,shadow=false,
-            hit={px+9,py+16,px+50,py+61},icon=mp.get_property_native("mute") and icon.muted or icon.volume,
-            action=function() mp.command("cycle mute"); render() end})
-        local vx1,vx2,vy=px+75,px+225,py+39; rect(a,vx1,vy-2,vx2,vy+2,C.track,80)
-        local vol=math.min(100,mp.get_property_number("volume",100)); rect(a,vx1,vy-2,vx1+(vx2-vx1)*vol/100,vy+2,C.white,0); rect(a,vx1+(vx2-vx1)*vol/100-7,vy-7,vx1+(vx2-vx1)*vol/100+7,vy+7,C.white,0)
-        add_box("volslider",vx1,vy-18,vx2,vy+18,function(mx) mp.set_property_number("volume",100*(mx-vx1)/(vx2-vx1)); render() end)
+        -- Width comes from the speed pills, the widest row.
+        popover(a,w,settings_button,"above",0,{
+            settings_item("Language",{chevron=true,action=function() mp.command("cycle audio") end}),
+            settings_item("Subtitles",{chevron=true,action=function() mp.command("cycle sub") end}),
+            separator(),
+            settings_item("Repeat",{checked=repeat_on,action=function()
+                mp.set_property("loop-file",repeat_on and "no" or "inf")
+            end}),
+            separator(),
+            settings_item("Rotate",{trailing=function(a,right,cy)
+                local r=20
+                icon_button(a,{name="rotate-left",x=right-3*r-4,y=cy,radius=r,size=16,shadow=false,
+                    icon=icon.rotate_left,
+                    action=function() mp.commandv("add","video-rotate",-90) end})
+                icon_button(a,{name="rotate-right",x=right-r,y=cy,radius=r,size=16,shadow=false,
+                    icon=icon.rotate_right,
+                    action=function() mp.commandv("add","video-rotate",90) end})
+            end}),
+            separator(),
+            heading("Playback Speed"),
+            pill_group("speed",{0.5,1,1.25,1.5,2},mp.get_property_number("speed",1),
+                function(s) return string.format("%g×",s) end,
+                function(s) mp.set_property_number("speed",s) end),
+        })
+    elseif popup=="volume" then
+        popover(a,w,volume_button,"above",250,{{h=62,draw=function(a,x1,y1,x2,y2)
+            local cy=(y1+y2)/2
+            local mute=icon_button(a,{name="mute",x=x1+22,y=cy,radius=20,size=21,shadow=false,
+                icon=mp.get_property_native("mute") and icon.muted or icon.volume,
+                action=function() mp.command("cycle mute") end})
+            local vol=math.min(100,mp.get_property_number("volume",100))
+            slider(a,{name="volslider",x1=mute.x+mute.radius+25,x2=x2-L.row.inset,y=cy,hit=18,track_alpha=80,
+                value=vol/100,
+                knob=function(a,x,y) rect(a,x-7,y-7,x+7,y+7,C.white,0) end,
+                action=function(f) mp.set_property_number("volume",100*f) end})
+        end}})
     end
     overlay.res_x, overlay.res_y, overlay.data = w,h,a.text
     overlay:update()
@@ -321,8 +415,8 @@ end
 
 local function activate(x,y)
     for i=#hitboxes,1,-1 do local b=hitboxes[i]; if x>=b.x1 and x<=b.x2 and y>=b.y1 and y<=b.y2 then b.action(x,y); schedule_hide(); render(); return true end end
-    if menu or settings or volume_popup then
-        menu,settings,volume_popup=false,false,false
+    if popup then
+        popup=nil
         schedule_hide()
         render()
         return true
@@ -344,8 +438,8 @@ end
 mp.add_forced_key_binding("MBTN_LEFT","adw-click",function() local x,y=mouse(); if not activate(x,y) then video_tap(x,y) end end)
 mp.add_forced_key_binding("MOUSE_MOVE","adw-move",function() schedule_hide(); render() end)
 mp.add_forced_key_binding("MBTN_LEFT_DBL","adw-native-double",function() end) -- suppress mpv's default fullscreen binding
-mp.add_forced_key_binding("WHEEL_UP","adw-vol-up",function() mp.commandv("add","volume",5); volume_popup=true; schedule_hide(); render() end)
-mp.add_forced_key_binding("WHEEL_DOWN","adw-vol-down",function() mp.commandv("add","volume",-5); volume_popup=true; schedule_hide(); render() end)
+mp.add_forced_key_binding("WHEEL_UP","adw-vol-up",function() mp.commandv("add","volume",5); popup="volume"; schedule_hide(); render() end)
+mp.add_forced_key_binding("WHEEL_DOWN","adw-vol-down",function() mp.commandv("add","volume",-5); popup="volume"; schedule_hide(); render() end)
 
 for _,p in ipairs({"pause","time-pos","duration","media-title","osd-dimensions","fullscreen","volume","mute","speed","loop-file"}) do mp.observe_property(p,"native",function() if visible then render() end end) end
 mp.register_event("file-loaded",function() schedule_hide(); render() end)
