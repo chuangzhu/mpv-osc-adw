@@ -53,6 +53,18 @@ Recommended mpv settings for macOS: `border=no`.
 - Double-tap the right third to fast-forward 10 seconds.
 - Double-tap the middle third to toggle fullscreen.
 
+## Key bindings
+
+The menu shows the keys currently bound in mpv. Menu actions without a native
+mpv command are exposed as script bindings, which can be bound in `input.conf`:
+
+```
+Ctrl+n script-binding osc_adw/new-window
+Ctrl+o script-binding osc_adw/open-file
+#      script-binding osc_adw/show-in-files
+#      script-binding osc_adw/about
+```
+
 ## TODO
 
 - [ ] Make menus more Adwaita.

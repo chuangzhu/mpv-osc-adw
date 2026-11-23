@@ -310,6 +310,47 @@ local function open_file()
         end)
 end
 
+-- Menu actions.  Those without an mpv command of their own are exposed as
+-- script bindings, so they can be rebound in input.conf like any other
+-- command; the menu shows whichever key is currently bound to each.
+local function binding(name,fn)
+    mp.add_key_binding(nil,name,fn)
+    return {cmd="script-binding "..mp.get_script_name().."/"..name, fn=fn}
+end
+
+local function command(cmd)
+    return {cmd=cmd, fn=function() mp.command(cmd) end}
+end
+
+local menu_entries = {
+    {"New Window", binding("new-window",function() mp.commandv("run","mpv","--player-operation-mode=pseudo-gui") end)},
+    {"Open…", binding("open-file",open_file)},
+    "separator",
+    {"Show in Files", binding("show-in-files",function() local path=mp.get_property("path"); if path then local dir=select(1,utils.split_path(path)); mp.commandv("run","xdg-open",dir) end end)},
+    "separator",
+    {"Take Screenshot", command("screenshot")},
+    "separator",
+    {"Keyboard Shortcuts", command("script-binding stats/display-page-4-toggle")},
+    {"About Video Player", binding("about",function() mp.osd_message("mpv-osc-adw",3) end)},
+}
+
+-- Map each command to the key that triggers it.  input-bindings lists user
+-- bindings after the defaults they override, so later entries win, both for
+-- a command bound to several keys and for a key bound in several places
+-- (where the highest priority wins; negative priority means inactive).
+local function bound_keys()
+    local bindings=mp.get_property_native("input-bindings",{})
+    local active,keys={},{}
+    for _,b in ipairs(bindings) do
+        if b.priority>=0 and (not active[b.key] or b.priority>=active[b.key].priority) then active[b.key]=b end
+    end
+    for _,b in ipairs(bindings) do
+        local cmd=(b.cmd or ""):gsub("%s+"," "):match("^ ?(.-) ?$")
+        if active[b.key]==b then keys[cmd]=b.key end
+    end
+    return keys
+end
+
 local function render()
     local w, h = mp.get_osd_size()
     hitboxes = {}
@@ -364,17 +405,11 @@ local function render()
         icon=icon.gear,action=function() toggle_popup("settings") end})
 
     if popup=="menu" then
-        popover(a,w,h,menu_button,"below",295,{
-            menu_item("New Window","Ctrl+N",function() mp.commandv("run","mpv","--player-operation-mode=pseudo-gui") end),
-            menu_item("Open…","Ctrl+O",open_file),
-            separator(),
-            menu_item("Show in Files",nil,function() local path=mp.get_property("path"); if path then local dir=select(1,utils.split_path(path)); mp.commandv("run","xdg-open",dir) end end),
-            separator(),
-            menu_item("Take Screenshot","Ctrl+Alt+S",function() mp.command("screenshot") end),
-            separator(),
-            menu_item("Keyboard Shortcuts","Ctrl+?",function() mp.command("script-binding stats/display-page-4-toggle") end),
-            menu_item("About Video Player",nil,function() mp.osd_message("mpv-osc-adw",3) end),
-        })
+        local keys,rows=bound_keys(),{}
+        for _,e in ipairs(menu_entries) do
+            rows[#rows+1]=e=="separator" and separator() or menu_item(e[1],keys[e[2].cmd],e[2].fn)
+        end
+        popover(a,w,h,menu_button,"below",295,rows)
     elseif popup=="settings" then
         local repeat_on=mp.get_property("loop-file","no")=="inf"
         -- Width comes from the speed pills, the widest row.
