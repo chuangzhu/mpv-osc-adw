@@ -34,7 +34,17 @@ local L = {
     transport_lift = 36,    -- transport row center, above the window center
     transport_spacing = 72,
     button = {radius = 20, size = 20},
-    popover = {margin = 25, gap = 4, arrow = 11, pad = 8, radius = 14},
+    popover = {
+        margin = 25, gap = 4, arrow = 11, arrow_half = 10, pad = 8, radius = 14,
+        -- libadwaita popover > contents at 125%: a 1px RGB(0 0 0 / 14%) border
+        -- and box-shadow 0 1px 5px 1px 9%, 0 2px 14px 3px 5%.  libass \blur
+        -- has sigma 0.6*blur while CSS has sigma blur/2, hence blur*0.83.
+        border = 1.25, border_alpha = 219,
+        shadows = {
+            {y = 1.25, blur = 6.25*0.83, spread = 1.25, alpha = 232},
+            {y = 2.5, blur = 17.5*0.83, spread = 3.75, alpha = 242},
+        },
+    },
     row = {h = 40, radius = 9, inset = 14, sep = 16, heading = 44, heading_inset = 18, font = 22},
     pill = {w = 87, h = 42, gap = 4, pad = 12},
 }
@@ -143,8 +153,32 @@ local function is_hovered(x1,y1,x2,y2)
 end
 
 
-local function triangle(a,x1,y1,x2,y2,x3,y3,color,alpha)
-    a:new_event(); a:append(string.format("{\\an7\\pos(0,0)\\p1\\bord0\\shad0\\1c%s\\1a&H%02X&}m %.1f %.1f l %.1f %.1f %.1f %.1f",color,alpha or 0,x1,y1,x2,y2,x3,y3))
+-- A popover outline: rounded rect x1,y1,x2,y2 with an optional arrow merged
+-- into its top or bottom edge, so fill, border and shadow all follow it.
+-- arrow = {x=center, tip=y of the point, half=half base width}.  The outline
+-- is grown outward by o.grow (borders, CSS shadow spread), moved down by
+-- o.dy (shadow offset) and blurred by o.blur.
+local function popover_shape(a,x1,y1,x2,y2,r,arrow,color,alpha,o)
+    local g,dy=o and o.grow or 0,o and o.dy or 0
+    x1,y1,x2,y2,r=x1-g,y1-g+dy,x2+g,y2+g+dy,r+g
+    local k=r*0.55228475
+    local top,bottom="",""
+    if arrow then
+        local ax=math.max(x1+r+arrow.half,math.min(arrow.x,x2-r-arrow.half))
+        local half=arrow.half+g
+        if arrow.tip<y1 then
+            top=string.format(" l %.2f %.2f %.2f %.2f %.2f %.2f",ax-half,y1,ax,arrow.tip-g+dy,ax+half,y1)
+        else
+            bottom=string.format(" l %.2f %.2f %.2f %.2f %.2f %.2f",ax+half,y2,ax,arrow.tip+g+dy,ax-half,y2)
+        end
+    end
+    a:new_event()
+    a:append(string.format("{\\an7\\pos(0,0)\\p1\\bord0\\shad0\\blur%.2f\\1c%s\\1a&H%02X&}",o and o.blur or 0,color,alpha))
+    a:append(string.format("m %.2f %.2f",x1+r,y1)..top)
+    a:append(string.format(" l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f",
+        x2-r,y1,x2-r+k,y1,x2,y1+r-k,x2,y1+r,x2,y2-r,x2,y2-r+k,x2-r+k,y2,x2-r,y2)..bottom)
+    a:append(string.format(" l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f l %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f",
+        x1+r,y2,x1+r-k,y2,x1,y2-r+k,x1,y2-r,x1,y1+r,x1,y1+r-k,x1+r-k,y1,x1+r,y1))
 end
 
 local function blurred_rect(a,x1,y1,x2,y2,alpha,blur)
@@ -257,16 +291,21 @@ local function popover(a,w,h,anchor,side,width,rows)
         if r.w then width=math.max(width,r.w+2*P.pad) end
     end
     local px=math.max(P.margin,math.min(anchor.x-width/2,w-P.margin-width))
-    local tip,py,base
+    local tip,py
     if side=="below" then
-        tip=anchor.y+anchor.radius+P.gap; py=tip+P.arrow; base=py
+        tip=anchor.y+anchor.radius+P.gap; py=tip+P.arrow
     else
-        tip=anchor.y-anchor.radius-P.gap; py=tip-P.arrow-height; base=py+height
+        tip=anchor.y-anchor.radius-P.gap; py=tip-P.arrow-height
     end
     local clamped=math.max(P.margin,math.min(py,h-P.margin-height))
-    if clamped==py then triangle(a,anchor.x-10,base,anchor.x,tip,anchor.x+10,base,C.panel,0) end
+    local arrow=clamped==py and {x=anchor.x,tip=tip,half=P.arrow_half} or nil
     py=clamped
-    round_rect(a,px,py,px+width,py+height,P.radius,C.panel,0)
+    local x1,y1,x2,y2=px,py,px+width,py+height
+    for _,s in ipairs(P.shadows) do
+        popover_shape(a,x1,y1,x2,y2,P.radius,arrow,C.shadow,s.alpha,{grow=P.border+s.spread,dy=s.y,blur=s.blur})
+    end
+    popover_shape(a,x1,y1,x2,y2,P.radius,arrow,C.shadow,P.border_alpha,{grow=P.border})
+    popover_shape(a,x1,y1,x2,y2,P.radius,arrow,C.panel,0)
     local y=py+P.pad
     for _,r in ipairs(rows) do r.draw(a,px+P.pad,y,px+width-P.pad,y+r.h); y=y+r.h end
 end

@@ -67,7 +67,6 @@ Ctrl+o script-binding osc_adw/open-file
 
 ## TODO
 
-- [ ] Make menus more Adwaita.
 - [ ] Currently the sizes are based on 125% scaled GTK. Make it adapt to all HiDPI scalings.
 
 ## Acknowledgement
