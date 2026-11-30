@@ -65,10 +65,6 @@ Ctrl+o script-binding osc_adw/open-file
 #      script-binding osc_adw/about
 ```
 
-## TODO
-
-- [ ] Currently the sizes are based on 125% scaled GTK. Make it adapt to all HiDPI scalings.
-
 ## Acknowledgement
 
 The embedded icons are copied from [adwaita-icon-theme](https://gitlab.gnome.org/GNOME/adwaita-icon-theme) and [Showtime](https://gitlab.gnome.org/GNOME/showtime).

@@ -20,7 +20,8 @@ local C = {
     shadow = "&H000000&", selected = "&H4E4A4A&",
 }
 
--- Layout metrics.  Every element is placed relative to a window edge, the
+-- Layout metrics, in pixels of GTK at 125% scaling (the size they were
+-- measured at).  Every element is placed relative to a window edge, the
 -- window center, or the widget it belongs to, so each value is stated once.
 local L = {
     edge = 30,              -- header button centers, inset from the corners
@@ -142,9 +143,26 @@ local function shadow_circle(a,cx,cy,r)
     circle(a,cx,cy,r,C.white,0,0)
 end
 
+-- The overlay is drawn in layout units (see L) rather than physical pixels:
+-- its resolution is the OSD size divided by the display scale relative to
+-- 125%, and libass scales every position, font, border and blur to fit.
+local function ui_scale()
+    return mp.get_property_number("display-hidpi-scale",1)/1.25
+end
+
+local function osd_size()
+    local w,h=mp.get_osd_size()
+    local k=ui_scale()
+    return math.floor(w/k+0.5),math.floor(h/k+0.5)
+end
+
 local function mouse()
     local x, y = mp.get_mouse_pos()
-    return x or -1, y or -1
+    if not x then return -1,-1 end
+    local w,h=mp.get_osd_size()
+    if w<1 or h<1 then return -1,-1 end
+    local uw,uh=osd_size()
+    return x*uw/w, y*uh/h
 end
 
 local function is_hovered(x1,y1,x2,y2)
@@ -394,7 +412,7 @@ local function bound_keys()
 end
 
 local function render()
-    local w, h = mp.get_osd_size()
+    local w, h = osd_size()
     hitboxes = {}
     if w < 1 or h < 1 or not visible then overlay:remove(); return end
     local a = assdraw.ass_new()
@@ -512,7 +530,7 @@ local function activate(x,y)
 end
 
 local function video_tap(x,y)
-    local w = mp.get_osd_size()
+    local w = osd_size()
     local zone = x < w/3 and "left" or (x > w*2/3 and "right" or "center")
     local now = mp.get_time()
     if last_tap and last_tap.zone == zone and now-last_tap.time <= 0.32 then
@@ -538,7 +556,7 @@ mp.add_forced_key_binding("MBTN_LEFT_DBL","adw-native-double",function() end) --
 mp.add_forced_key_binding("WHEEL_UP","adw-vol-up",function() mp.commandv("add","volume",5); popup="volume"; schedule_hide(); render() end)
 mp.add_forced_key_binding("WHEEL_DOWN","adw-vol-down",function() mp.commandv("add","volume",-5); popup="volume"; schedule_hide(); render() end)
 
-for _,p in ipairs({"pause","time-pos","duration","media-title","osd-dimensions","fullscreen","volume","mute","speed","loop-file"}) do mp.observe_property(p,"native",function() if visible then render() end end) end
+for _,p in ipairs({"pause","time-pos","duration","media-title","osd-dimensions","fullscreen","volume","mute","speed","loop-file","display-hidpi-scale"}) do mp.observe_property(p,"native",function() if visible then render() end end) end
 mp.register_event("file-loaded",function() schedule_hide(); render() end)
 mp.register_event("end-file",function() visible=true; render() end)
 mp.register_event("shutdown",function() overlay:remove() end)
