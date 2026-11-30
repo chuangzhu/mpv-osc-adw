@@ -20,34 +20,35 @@ local C = {
     shadow = "&H000000&", selected = "&H4E4A4A&",
 }
 
--- Layout metrics, in pixels of GTK at 125% scaling (the size they were
--- measured at).  Every element is placed relative to a window edge, the
+-- Layout metrics, in GTK logical pixels (100% scaling).  Every element is placed relative to a window edge, the
 -- window center, or the widget it belongs to, so each value is stated once.
 local L = {
-    edge = 30,              -- header button centers, inset from the corners
-    header_spacing = 50,    -- between adjacent header buttons
-    margin = 45,            -- left/right inset of the bottom bar
-    seek_y = 96,            -- seek bar, measured up from the window bottom
-    time_below = 22,        -- time labels' top edge, below the seek bar
-    toolbar_above = 41,     -- title/toolbar row center, above the seek bar
-    toolbar_inset = 54,     -- trailing toolbar button center, from the right edge
-    toolbar_spacing = 46,
-    transport_lift = 36,    -- transport row center, above the window center
-    transport_spacing = 72,
-    button = {radius = 20, size = 20},
+    edge = 24,              -- header button centers, inset from the corners
+    header_spacing = 40,    -- between adjacent header buttons
+    margin = 36,            -- left/right inset of the bottom bar
+    seek_y = 77,            -- seek bar, measured up from the window bottom
+    time_below = 18,        -- time labels' top edge, below the seek bar
+    toolbar_above = 33,     -- title/toolbar row center, above the seek bar
+    toolbar_inset = 43,     -- trailing toolbar button center, from the right edge
+    toolbar_spacing = 37,
+    transport_lift = 29,    -- transport row center, above the window center
+    transport_spacing = 58,
+    button = {radius = 16, size = 16, gap = 3},
+    font = {title = 21, time = 14},
+    slider = {track = 3, knob = 10, hit = 12},
     popover = {
-        margin = 25, gap = 4, arrow = 11, arrow_half = 10, pad = 8, radius = 14,
-        -- libadwaita popover > contents at 125%: a 1px RGB(0 0 0 / 14%) border
-        -- and box-shadow 0 1px 5px 1px 9%, 0 2px 14px 3px 5%.  libass \blur
-        -- has sigma 0.6*blur while CSS has sigma blur/2, hence blur*0.83.
-        border = 1.25, border_alpha = 219,
+        margin = 20, gap = 3, arrow = 9, arrow_half = 8, pad = 6, radius = 11,
+        -- libadwaita popover > contents: a 1px RGB(0 0 0 / 14%) border and
+        -- box-shadow 0 1px 5px 1px 9%, 0 2px 14px 3px 5%.  libass \blur has
+        -- sigma 0.6*blur while CSS has sigma blur/2, hence blur*0.83.
+        border = 1, border_alpha = 219,
         shadows = {
-            {y = 1.25, blur = 6.25*0.83, spread = 1.25, alpha = 232},
-            {y = 2.5, blur = 17.5*0.83, spread = 3.75, alpha = 242},
+            {y = 1, blur = 5*0.83, spread = 1, alpha = 232},
+            {y = 2, blur = 14*0.83, spread = 3, alpha = 242},
         },
     },
-    row = {h = 40, radius = 9, inset = 14, sep = 16, heading = 44, heading_inset = 18, font = 22},
-    pill = {w = 87, h = 42, gap = 4, pad = 12},
+    row = {h = 32, radius = 7, inset = 11, sep = 13, heading = 35, heading_inset = 14, font = 18, icon = 14, gap = 8},
+    pill = {w = 70, h = 34, gap = 3, pad = 10, margin = 11},
 }
 
 -- ASS drawings transcribed from the 16x16 Adwaita symbolic SVG path data.
@@ -91,10 +92,10 @@ local function shape(a, path, x, y, size, color, alpha, with_shadow)
         -- Equivalent to Showtime's stacked CSS drop-shadows: one crisp edge
         -- and one broad halo for bright or low-contrast video frames.
         a:new_event()
-        a:append(string.format("{\\an7\\pos(%.1f,%.1f)\\p1\\fscx%.2f\\fscy%.2f\\bord0\\shad0\\blur1\\1c%s\\1a&H%02X&}", x, y, scale*100, scale*100, C.shadow, 70))
+        a:append(string.format("{\\an7\\pos(%.1f,%.1f)\\p1\\fscx%.2f\\fscy%.2f\\bord0\\shad0\\blur0.8\\1c%s\\1a&H%02X&}", x, y, scale*100, scale*100, C.shadow, 70))
         a:append(path)
         a:new_event()
-        a:append(string.format("{\\an7\\pos(%.1f,%.1f)\\p1\\fscx%.2f\\fscy%.2f\\bord0\\shad0\\blur5\\1c%s\\1a&H%02X&}", x, y, scale*100, scale*100, C.shadow, 145))
+        a:append(string.format("{\\an7\\pos(%.1f,%.1f)\\p1\\fscx%.2f\\fscy%.2f\\bord0\\shad0\\blur4\\1c%s\\1a&H%02X&}", x, y, scale*100, scale*100, C.shadow, 145))
         a:append(path)
     end
     a:new_event()
@@ -108,9 +109,9 @@ local function text(a, value, x, y, size, align, bold, alpha)
 end
 
 local function shadow_text(a, value, x, y, size, align, bold)
-    for _,layer in ipairs({{1,65},{5,145}}) do
+    for _,layer in ipairs({{0.8,65},{4,145}}) do
         a:new_event()
-        a:append(string.format("{\\an%d\\pos(%.1f,%.1f)\\fnAdwaita Sans\\fs%d\\b%d\\bord0\\shad0\\blur%d\\1c%s\\1a&H%02X&}%s", align or 7,x,y,size,bold and 1 or 0,layer[1],C.shadow,layer[2],esc(value)))
+        a:append(string.format("{\\an%d\\pos(%.1f,%.1f)\\fnAdwaita Sans\\fs%d\\b%d\\bord0\\shad0\\blur%g\\1c%s\\1a&H%02X&}%s", align or 7,x,y,size,bold and 1 or 0,layer[1],C.shadow,layer[2],esc(value)))
     end
     text(a,value,x,y,size,align,bold)
 end
@@ -132,22 +133,22 @@ end
 local function circle(a,cx,cy,r,color,alpha,blur)
     local k=r*0.55228475
     a:new_event()
-    a:append(string.format("{\\an7\\pos(0,0)\\p1\\bord0\\shad0\\blur%d\\1c%s\\1a&H%02X&}",blur or 0,color,alpha or 0))
+    a:append(string.format("{\\an7\\pos(0,0)\\p1\\bord0\\shad0\\blur%g\\1c%s\\1a&H%02X&}",blur or 0,color,alpha or 0))
     a:append(string.format("m %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f",
         cx,cy-r,cx+k,cy-r,cx+r,cy-k,cx+r,cy,cx+r,cy+k,cx+k,cy+r,cx,cy+r,cx-k,cy+r,cx-r,cy+k,cx-r,cy,cx-r,cy-k,cx-k,cy-r,cx,cy-r))
 end
 
 local function shadow_circle(a,cx,cy,r)
-    circle(a,cx,cy,r,C.shadow,70,1)
-    circle(a,cx,cy,r,C.shadow,145,5)
+    circle(a,cx,cy,r,C.shadow,70,0.8)
+    circle(a,cx,cy,r,C.shadow,145,4)
     circle(a,cx,cy,r,C.white,0,0)
 end
 
--- The overlay is drawn in layout units (see L) rather than physical pixels:
--- its resolution is the OSD size divided by the display scale relative to
--- 125%, and libass scales every position, font, border and blur to fit.
+-- The overlay is drawn in logical pixels (see L) rather than physical ones:
+-- its resolution is the OSD size divided by the display scale, and libass
+-- scales every position, font, border and blur to fit.
 local function ui_scale()
-    return mp.get_property_number("display-hidpi-scale",1)/1.25
+    return mp.get_property_number("display-hidpi-scale",1)
 end
 
 local function osd_size()
@@ -209,9 +210,9 @@ local function shade(a,w,h)
     -- ASS has no gradient fill.  A light full-frame veil plus oversized,
     -- blurred edge shapes produces a continuous falloff without striping.
     rect(a,0,0,w,h,C.shadow,230)
-    blurred_rect(a,-70,-90,w+70,h*.055,174,52)
-    blurred_rect(a,-80,h*.82,w+80,h+90,185,62)
-    blurred_rect(a,-80,h*.94,w+80,h+100,155,38)
+    blurred_rect(a,-56,-72,w+56,h*.055,174,42)
+    blurred_rect(a,-64,h*.82,w+64,h+72,185,50)
+    blurred_rect(a,-64,h*.94,w+64,h+80,155,30)
 end
 
 -- Circular icon button centered on (o.x, o.y).  Returns o so popovers and
@@ -235,15 +236,16 @@ local function highlight_box(a,name,x1,y1,x2,y2,radius,action,selected)
     add_box(name,x1,y1,x2,y2,action)
 end
 
-local function slider_knob(a,x,y) shadow_circle(a,x,y,12) end
+local function slider_knob(a,x,y) shadow_circle(a,x,y,L.slider.knob) end
 
 -- Horizontal slider; o.action receives the clicked position as a 0..1 fraction.
 local function slider(a,o)
     local fx=o.x1+(o.x2-o.x1)*o.value
-    rect(a,o.x1,o.y-2,o.x2,o.y+2,C.track,o.track_alpha)
-    rect(a,o.x1,o.y-2,fx,o.y+2,C.white,0)
+    local t,hit=L.slider.track/2,L.slider.hit
+    rect(a,o.x1,o.y-t,o.x2,o.y+t,C.track,o.track_alpha)
+    rect(a,o.x1,o.y-t,fx,o.y+t,C.white,0)
     o.knob(a,fx,o.y)
-    add_box(o.name,o.x1,o.y-o.hit,o.x2,o.y+o.hit,function(mx) o.action((mx-o.x1)/(o.x2-o.x1)) end)
+    add_box(o.name,o.x1,o.y-hit,o.x2,o.y+hit,function(mx) o.action((mx-o.x1)/(o.x2-o.x1)) end)
 end
 
 -- Popover rows: {h=height, w=minimum width (optional), draw=fn(a,x1,y1,x2,y2)}.
@@ -251,7 +253,7 @@ end
 local function separator()
     return {h=L.row.sep, draw=function(a,x1,y1,x2)
         local y=y1+L.row.sep/2
-        rect(a,x1+2,y-1,x2-2,y,C.white,210)
+        rect(a,x1+2,y-0.5,x2-2,y+0.5,C.white,210)
     end}
 end
 
@@ -273,13 +275,13 @@ end
 -- Settings rows reserve a leading column for a check mark.  o.trailing, if
 -- given, draws right-aligned content ending at the x coordinate it is passed.
 local function settings_item(label,o)
-    local check,chevron=18,20
+    local size=L.row.icon
     return {h=L.row.h, draw=function(a,x1,y1,x2,y2)
         local cy,left,right=(y1+y2)/2,x1+L.row.inset,x2-L.row.inset
         if o.action then highlight_box(a,label,x1,y1,x2,y2,L.row.radius,o.action) end
-        if o.checked then shape(a,icon.check,left,cy-check/2,check,C.white,0,false) end
-        text(a,label,left+check+10,cy,L.row.font,4,false)
-        if o.chevron then shape(a,icon.go_next,right-chevron,cy-chevron/2,chevron,C.white,170,false) end
+        if o.checked then shape(a,icon.check,left,cy-size/2,size,C.white,0,false) end
+        text(a,label,left+size+L.row.gap,cy,L.row.font,4,false)
+        if o.chevron then shape(a,icon.go_next,right-size,cy-size/2,size,C.white,170,false) end
         if o.trailing then o.trailing(a,right,cy) end
     end}
 end
@@ -288,7 +290,7 @@ end
 local function pill_group(name,values,current,format,action)
     local P=L.pill
     local total=#values*(P.w+P.gap)-P.gap
-    return {h=P.h+14, w=total+2*P.pad, draw=function(a,x1,y1,x2,y2)
+    return {h=P.h+P.margin, w=total+2*P.pad, draw=function(a,x1,y1,x2,y2)
         local cy,x=(y1+y2)/2,(x1+x2-total)/2
         for i,v in ipairs(values) do
             highlight_box(a,name..i,x,cy-P.h/2,x+P.w,cy+P.h/2,P.h/2,function() action(v) end,v==current)
@@ -428,18 +430,18 @@ local function render()
         action=function() mp.command("cycle fullscreen") end})
     local menu_button=icon_button(a,{name="menu",x=close_x-L.header_spacing,y=L.edge,
         icon=icon.menu,action=function() toggle_popup("menu") end})
-    icon_button(a,{name="close",x=close_x,y=L.edge,radius=15,hit_radius=L.button.radius+2,
+    icon_button(a,{name="close",x=close_x,y=L.edge,radius=12,hit_radius=L.button.radius+2,
         icon=icon.close,action=function() mp.command("quit") end})
 
     -- Central transport controls.
     local cx,cy=w/2,h/2-L.transport_lift
-    icon_button(a,{name="rewind",x=cx-L.transport_spacing,y=cy,radius=31,size=24,
+    icon_button(a,{name="rewind",x=cx-L.transport_spacing,y=cy,radius=25,size=19,
         icon=icon.rewind,
         action=function() mp.commandv("seek",-10,"relative+exact") end})
-    icon_button(a,{name="pause",x=cx,y=cy,radius=42,size=38,
+    icon_button(a,{name="pause",x=cx,y=cy,radius=34,size=30,
         icon=mp.get_property_native("pause") and icon.play or icon.pause,
         action=function() mp.command("cycle pause") end})
-    icon_button(a,{name="forward",x=cx+L.transport_spacing,y=cy,radius=31,size=24,
+    icon_button(a,{name="forward",x=cx+L.transport_spacing,y=cy,radius=25,size=19,
         icon=icon.forward,
         action=function() mp.commandv("seek",10,"relative+exact") end})
 
@@ -450,13 +452,13 @@ local function render()
     local title = mp.get_property("media-title", "Video"):gsub("%.[^%.]+$", "")
     local seek_y=h-L.seek_y
     local toolbar_y,time_y=seek_y-L.toolbar_above,seek_y+L.time_below
-    shadow_text(a,title,L.margin,toolbar_y,26,4,true)
-    slider(a,{name="seek",x1=L.margin,x2=w-L.margin,y=seek_y,hit=15,track_alpha=217,
+    shadow_text(a,title,L.margin,toolbar_y,L.font.title,4,true)
+    slider(a,{name="seek",x1=L.margin,x2=w-L.margin,y=seek_y,track_alpha=217,
         value=duration>0 and math.max(0,math.min(1,pos/duration)) or 0,
         knob=slider_knob,
         action=function(f) if duration>0 then mp.commandv("seek",duration*f,"absolute+exact") end end})
-    shadow_text(a,fmt_time(pos),L.margin,time_y,18,7,true)
-    shadow_text(a,fmt_time(duration),w-L.margin,time_y,18,9,true)
+    shadow_text(a,fmt_time(pos),L.margin,time_y,L.font.time,7,true)
+    shadow_text(a,fmt_time(duration),w-L.margin,time_y,L.font.time,9,true)
     local settings_x=w-L.toolbar_inset
     local volume_button=icon_button(a,{name="volume",x=settings_x-L.toolbar_spacing,y=toolbar_y,
         icon=mp.get_property_native("mute") and icon.muted or icon.volume,
@@ -469,7 +471,7 @@ local function render()
         for _,e in ipairs(menu_entries) do
             rows[#rows+1]=e=="separator" and separator() or menu_item(e[1],keys[e[2].cmd],e[2].fn)
         end
-        popover(a,w,h,menu_button,"below",295,rows)
+        popover(a,w,h,menu_button,"below",236,rows)
     elseif popup=="settings" then
         local repeat_on=mp.get_property("loop-file","no")=="inf"
         -- Width comes from the speed pills, the widest row.
@@ -482,11 +484,11 @@ local function render()
             end}),
             separator(),
             settings_item("Rotate",{trailing=function(a,right,cy)
-                local r=20
-                icon_button(a,{name="rotate-left",x=right-3*r-4,y=cy,radius=r,size=16,shadow=false,
+                local r=L.button.radius
+                icon_button(a,{name="rotate-left",x=right-3*r-L.button.gap,y=cy,radius=r,size=L.row.icon,shadow=false,
                     icon=icon.rotate_left,
                     action=function() mp.commandv("add","video-rotate",-90) end})
-                icon_button(a,{name="rotate-right",x=right-r,y=cy,radius=r,size=16,shadow=false,
+                icon_button(a,{name="rotate-right",x=right-r,y=cy,radius=r,size=L.row.icon,shadow=false,
                     icon=icon.rotate_right,
                     action=function() mp.commandv("add","video-rotate",90) end})
             end}),
@@ -497,13 +499,13 @@ local function render()
                 function(s) mp.set_property_number("speed",s) end),
         })
     elseif popup=="volume" then
-        popover(a,w,h,volume_button,"above",250,{{h=62,draw=function(a,x1,y1,x2,y2)
+        popover(a,w,h,volume_button,"above",200,{{h=50,draw=function(a,x1,y1,x2,y2)
             local cy=(y1+y2)/2
-            local mute=icon_button(a,{name="mute",x=x1+12+L.row.inset,y=cy,shadow=false,
+            local mute=icon_button(a,{name="mute",x=x1+L.slider.knob+L.row.inset,y=cy,shadow=false,
                 icon=mp.get_property_native("mute") and icon.muted or icon.volume,
                 action=function() mp.command("cycle mute") end})
             local vol=math.min(100,mp.get_property_number("volume",100))
-            slider(a,{name="volslider",x1=mute.x+mute.radius+L.row.inset,x2=x2-L.row.inset-12/2,y=cy,hit=15,track_alpha=217,
+            slider(a,{name="volslider",x1=mute.x+mute.radius+L.row.inset,x2=x2-L.row.inset-L.slider.knob/2,y=cy,track_alpha=217,
                 value=vol/100,
                 knob=slider_knob,
                 action=function(f) mp.set_property_number("volume",100*f) end})
