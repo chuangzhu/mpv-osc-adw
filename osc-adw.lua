@@ -10,6 +10,7 @@ mp.set_property_native("title-bar", false)
 local overlay = mp.create_osd_overlay("ass-events")
 local visible = true
 local popup = nil -- "menu", "settings" or "volume" while that popover is open
+local submenu = nil -- "language" or "subtitles" while that settings submenu is open
 local pressed = nil -- hitbox name under the held left mouse button
 local hide_timer
 local last_tap = nil
@@ -38,6 +39,7 @@ local L = {
     slider = {track = 3, knob = 10, hit = 12},
     popover = {
         margin = 20, gap = 3, arrow = 9, arrow_half = 8, pad = 6, radius = 11,
+        min_width = 120,    -- popover.menu > contents
         -- libadwaita popover > contents: a 1px RGB(0 0 0 / 14%) border and
         -- box-shadow 0 1px 5px 1px 9%, 0 2px 14px 3px 5%.  libass \blur has
         -- sigma 0.6*blur while CSS has sigma blur/2, hence blur*0.83.
@@ -47,7 +49,8 @@ local L = {
             {y = 2, blur = 14*0.83, spread = 3, alpha = 242},
         },
     },
-    row = {h = 32, radius = 7, inset = 11, sep = 13, heading = 35, heading_inset = 14, font = 18, icon = 14, gap = 8},
+    row = {h = 32, radius = 7, inset = 11, sep = 13, heading = 35, heading_inset = 14, font = 18, icon = 14, gap = 8,
+        radio = 18, bullet = 8, radio_alpha = 179},  -- menu radio: 14px + 1px padding + 1px 30% border
     pill = {w = 70, h = 34, gap = 3, pad = 10, margin = 11},
 }
 
@@ -108,6 +111,28 @@ local function text(a, value, x, y, size, align, bold, alpha)
     a:append(string.format("{\\an%d\\pos(%.1f,%.1f)\\fnAdwaita Sans\\fs%d\\b%d\\bord0\\shad0\\1c%s\\1a&H%02X&}%s", align or 7, x, y, size, bold and 1 or 0, C.white, alpha or 0, esc(value)))
 end
 
+-- Width of a text() label, measured by libass on a hidden overlay drawn at the
+-- same resolution as the OSC.  Falls back to an estimate where mpv can't
+-- compute bounds.
+local measure_overlay = mp.create_osd_overlay("ass-events")
+measure_overlay.hidden, measure_overlay.compute_bounds = true, true
+local text_widths = {}
+local function text_width(value, size, bold, res_x, res_y)
+    local key = size..(bold and "b" or "r")..value
+    if not text_widths[key] then
+        measure_overlay.res_x, measure_overlay.res_y = res_x, res_y
+        measure_overlay.data = string.format("{\\an7\\pos(0,0)\\fnAdwaita Sans\\fs%d\\b%d\\bord0\\shad0}%s", size, bold and 1 or 0, esc(value))
+        local r = measure_overlay:update()
+        if r and r.x0 and r.x1 then
+            text_widths[key] = r.x1 - r.x0
+        else
+            local _, chars = value:gsub("[^\128-\191]", "")
+            return chars * size * 0.5
+        end
+    end
+    return text_widths[key]
+end
+
 local function shadow_text(a, value, x, y, size, align, bold)
     for _,layer in ipairs({{0.8,65},{4,145}}) do
         a:new_event()
@@ -155,6 +180,21 @@ local function osd_size()
     local w,h=mp.get_osd_size()
     local k=ui_scale()
     return math.floor(w/k+0.5),math.floor(h/k+0.5)
+end
+
+-- An annulus: the outer circle clockwise and the inner one counter-clockwise,
+-- so the hole stays empty under both fill rules.
+local function ring(a,cx,cy,r,width,color,alpha)
+    -- dir 1 traces the circle clockwise (top, right, bottom, left), -1 mirrors it.
+    local function arc(r,dir)
+        local k,s=r*0.55228475,r*dir
+        return string.format(" m %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f b %.2f %.2f %.2f %.2f %.2f %.2f",
+            cx,cy-r, cx+k*dir,cy-r, cx+s,cy-k, cx+s,cy, cx+s,cy+k, cx+k*dir,cy+r, cx,cy+r,
+            cx-k*dir,cy+r, cx-s,cy+k, cx-s,cy, cx-s,cy-k, cx-k*dir,cy-r, cx,cy-r)
+    end
+    a:new_event()
+    a:append(string.format("{\\an7\\pos(0,0)\\p1\\bord0\\shad0\\1c%s\\1a&H%02X&}",color,alpha or 0))
+    a:append(arc(r,1)..arc(r-width,-1))
 end
 
 local function mouse()
@@ -272,18 +312,36 @@ local function menu_item(label,accel,action)
     end}
 end
 
--- Settings rows reserve a leading column for a check mark.  o.trailing, if
--- given, draws right-aligned content ending at the x coordinate it is passed.
+-- Settings rows reserve a leading column for a check mark or, when o.radio is
+-- true or false, a radio indicator.  o.trailing, if given, draws right-aligned
+-- content ending at the x coordinate it is passed.  o.submenu names the
+-- submenu the row opens on hover or click (row.anchor is then set to the row's
+-- top-left corner while it is open); hovering any other row closes it unless
+-- o.nested marks the row as part of the submenu itself; o.width is the label's width,
+-- which lets the row report the width it needs.
 local function settings_item(label,o)
-    local size=L.row.icon
-    return {h=L.row.h, draw=function(a,x1,y1,x2,y2)
-        local cy,left,right=(y1+y2)/2,x1+L.row.inset,x2-L.row.inset
-        if o.action then highlight_box(a,label,x1,y1,x2,y2,L.row.radius,o.action) end
+    local size,R=L.row.icon,L.row
+    local opens=o.submenu and function() submenu=o.submenu end or o.action
+    local row={h=R.h, w=o.width and 2*R.inset+size+R.gap+o.width}
+    row.draw=function(a,x1,y1,x2,y2)
+        local cy,left,right=(y1+y2)/2,x1+R.inset,x2-R.inset
+        if opens then
+            if not o.nested and is_hovered(x1,y1,x2,y2) then submenu=o.submenu end
+            local open=o.submenu and submenu==o.submenu
+            if open then row.anchor={x=x1,y=y1} end
+            highlight_box(a,label,x1,y1,x2,y2,R.radius,opens,open)
+        end
         if o.checked then shape(a,icon.check,left,cy-size/2,size,C.white,0,false) end
-        text(a,label,left+size+L.row.gap,cy,L.row.font,4,false)
+        if o.radio~=nil then
+            local cx=left+size/2
+            ring(a,cx,cy,R.radio/2,1,C.white,R.radio_alpha)
+            if o.radio then circle(a,cx,cy,R.bullet/2,C.white,0) end
+        end
+        text(a,label,left+size+R.gap,cy,R.font,4,false)
         if o.chevron then shape(a,icon.go_next,right-size,cy-size/2,size,C.white,170,false) end
         if o.trailing then o.trailing(a,right,cy) end
-    end}
+    end
+    return row
 end
 
 -- A centered row of pill toggles, one per value; the current one stays lit.
@@ -303,13 +361,34 @@ end
 -- A panel whose arrow points at anchor (an icon_button), opening on the given
 -- side.  It is centered on the anchor where it fits and clamped to the window;
 -- when clamping vertically pulls it off the anchor, the arrow is dropped.
-local function popover(a,w,h,anchor,side,width,rows)
+local function measure_rows(rows,width)
     local P=L.popover
     local height=2*P.pad
     for _,r in ipairs(rows) do
         height=height+r.h
         if r.w then width=math.max(width,r.w+2*P.pad) end
     end
+    return width,height
+end
+
+-- The popover body: border, shadows and fill, then the rows.  The whole
+-- panel is a hitbox so clicks on its padding don't dismiss it.
+local function panel(a,x1,y1,width,height,rows,arrow)
+    local P=L.popover
+    local x2,y2=x1+width,y1+height
+    for _,s in ipairs(P.shadows) do
+        popover_shape(a,x1,y1,x2,y2,P.radius,arrow,C.shadow,s.alpha,{grow=P.border+s.spread,dy=s.y,blur=s.blur})
+    end
+    popover_shape(a,x1,y1,x2,y2,P.radius,arrow,C.shadow,P.border_alpha,{grow=P.border})
+    popover_shape(a,x1,y1,x2,y2,P.radius,arrow,C.panel,0)
+    add_box("panel",x1,y1,x2,y2,function() end)
+    local y=y1+P.pad
+    for _,r in ipairs(rows) do r.draw(a,x1+P.pad,y,x2-P.pad,y+r.h); y=y+r.h end
+end
+
+local function popover(a,w,h,anchor,side,width,rows)
+    local P=L.popover
+    local width,height=measure_rows(rows,width)
     local px=math.max(P.margin,math.min(anchor.x-width/2,w-P.margin-width))
     local tip,py
     if side=="below" then
@@ -319,19 +398,23 @@ local function popover(a,w,h,anchor,side,width,rows)
     end
     local clamped=math.max(P.margin,math.min(py,h-P.margin-height))
     local arrow=clamped==py and {x=anchor.x,tip=tip,half=P.arrow_half} or nil
-    py=clamped
-    local x1,y1,x2,y2=px,py,px+width,py+height
-    for _,s in ipairs(P.shadows) do
-        popover_shape(a,x1,y1,x2,y2,P.radius,arrow,C.shadow,s.alpha,{grow=P.border+s.spread,dy=s.y,blur=s.blur})
-    end
-    popover_shape(a,x1,y1,x2,y2,P.radius,arrow,C.shadow,P.border_alpha,{grow=P.border})
-    popover_shape(a,x1,y1,x2,y2,P.radius,arrow,C.panel,0)
-    local y=py+P.pad
-    for _,r in ipairs(rows) do r.draw(a,px+P.pad,y,px+width-P.pad,y+r.h); y=y+r.h end
+    panel(a,px,clamped,width,height,rows,arrow)
+end
+
+-- A submenu opened from a popover row (anchor = the row's top-left corner).
+-- Like GtkPopoverMenu's, it sits to the row's left with its top edge level
+-- with the row, and has no arrow.
+local function submenu_popover(a,w,h,anchor,rows)
+    local P=L.popover
+    local width,height=measure_rows(rows,P.min_width)
+    local x1=math.max(P.margin,anchor.x-P.gap-width)
+    local y1=math.max(P.margin,math.min(anchor.y,h-P.margin-height))
+    panel(a,x1,y1,width,height,rows)
 end
 
 local function toggle_popup(name)
     popup=popup~=name and name or nil
+    submenu=nil
 end
 
 local function schedule_hide()
@@ -346,18 +429,19 @@ local function schedule_hide()
     end)
 end
 
-local function open_file()
-    popup = nil
+-- Runs the platform's file chooser and passes the chosen path to callback.
+local function choose_file(title,filter,exts,callback)
+    popup,submenu=nil,nil
     local args
     local is_windows = package.config:sub(1,1) == '\\'
     if is_windows then
-        args = {"powershell", "-NoProfile", "-Command", "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Filter = 'Videos|*.mp4;*.mkv;*.webm;*.avi;*.mov;*.m4v|All Files|*.*'; if($d.ShowDialog() -eq 'OK') { $d.FileName }"}
+        args = {"powershell", "-NoProfile", "-Command", "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = '"..title.."'; $d.Filter = '"..filter.."|*."..table.concat(exts,";*.").."|All Files|*.*'; if($d.ShowDialog() -eq 'OK') { $d.FileName }"}
     elseif os.execute("command -v zenity >/dev/null") then
-        args = {"zenity", "--file-selection", "--title=Open File", "--file-filter=Videos | *.mp4 *.mkv *.webm *.avi *.mov *.m4v", "--file-filter=All files | *"}
+        args = {"zenity", "--file-selection", "--title="..title, "--file-filter="..filter.." | *."..table.concat(exts," *."), "--file-filter=All files | *"}
     elseif os.execute("command -v kdialog >/dev/null") then
-        args = {"kdialog", "--title", "Open File", "--getopenfilename", ".", "Videos (*.mp4 *.mkv *.webm *.avi *.mov *.m4v);;All Files (*.*)"}
+        args = {"kdialog", "--title", title, "--getopenfilename", ".", filter.." (*."..table.concat(exts," *.")..");;All Files (*.*)"}
     elseif os.execute("command -v osascript >/dev/null") then
-        args = {"osascript", "-e", 'POSIX path of (choose file of type {"mp4", "mkv", "webm", "avi", "mov", "m4v"})'}
+        args = {"osascript", "-e", 'POSIX path of (choose file of type {"'..table.concat(exts,'", "')..'"})'}
     else
         mp.osd_message("No file chooser found", 3)
         return
@@ -366,10 +450,20 @@ local function open_file()
         function(success, result)
             if success and result and result.status == 0 then
                 local path = (result.stdout or ""):gsub("[\r\n]+$", "")
-                if path ~= "" then mp.commandv("loadfile", path, "replace") end
+                if path ~= "" then callback(path) end
             end
             schedule_hide()
         end)
+end
+
+local function open_file()
+    choose_file("Open File","Videos",{"mp4","mkv","webm","avi","mov","m4v"},
+        function(path) mp.commandv("loadfile", path, "replace") end)
+end
+
+local function add_subtitle_file()
+    choose_file("Add Subtitle File","Subtitles",{"srt","ass","ssa","vtt","sub","sup"},
+        function(path) mp.commandv("sub-add", path, "select") end)
 end
 
 -- Menu actions.  Those without an mpv command of their own are exposed as
@@ -474,10 +568,12 @@ local function render()
         popover(a,w,h,menu_button,"below",236,rows)
     elseif popup=="settings" then
         local repeat_on=mp.get_property("loop-file","no")=="inf"
+        local language=settings_item("Language",{chevron=true,submenu="language"})
+        local subtitles=settings_item("Subtitles",{chevron=true,submenu="subtitles"})
         -- Width comes from the speed pills, the widest row.
         popover(a,w,h,settings_button,"above",0,{
-            settings_item("Language",{chevron=true,action=function() mp.command("cycle audio") end}),
-            settings_item("Subtitles",{chevron=true,action=function() mp.command("cycle sub") end}),
+            language,
+            subtitles,
             separator(),
             settings_item("Repeat",{checked=repeat_on,action=function()
                 mp.set_property("loop-file",repeat_on and "no" or "inf")
@@ -498,6 +594,31 @@ local function render()
                 function(s) return (string.format("%g",s):gsub("^%d+$","%0.0")).."×" end,
                 function(s) mp.set_property_number("speed",s) end),
         })
+        if submenu then
+            local function item(label,o)
+                o.width,o.nested=text_width(label,L.row.font,false,w,h),true
+                return settings_item(label,o)
+            end
+            local function tracks(kind,prop,rows)
+                for _,t in ipairs(mp.get_property_native("track-list",{})) do
+                    if t.type==kind then
+                        rows[#rows+1]=item(t.title or t.lang or ("Track "..t.id),{radio=t.selected,
+                            action=function() mp.set_property_number(prop,t.id) end})
+                    end
+                end
+                return rows
+            end
+            if submenu=="language" and language.anchor then
+                local rows=tracks("audio","aid",{})
+                if #rows>0 then submenu_popover(a,w,h,language.anchor,rows) end
+            elseif submenu=="subtitles" and subtitles.anchor then
+                local rows={item("None",{radio=mp.get_property("sid","no")=="no",
+                    action=function() mp.set_property("sid","no") end})}
+                tracks("sub","sid",rows)
+                rows[#rows+1]=item("Add Subtitle File…",{action=add_subtitle_file})
+                submenu_popover(a,w,h,subtitles.anchor,rows)
+            end
+        end
     elseif popup=="volume" then
         popover(a,w,h,volume_button,"above",200,{{h=50,draw=function(a,x1,y1,x2,y2)
             local cy=(y1+y2)/2
@@ -523,7 +644,7 @@ local function activate(x,y)
     local b=box_at(x,y)
     if b then b.action(x,y); schedule_hide(); render(); return true end
     if popup then
-        popup=nil
+        popup,submenu=nil,nil
         schedule_hide()
         render()
         return true
