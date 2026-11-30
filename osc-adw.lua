@@ -11,6 +11,7 @@ local overlay = mp.create_osd_overlay("ass-events")
 local visible = true
 local popup = nil -- "menu", "settings" or "volume" while that popover is open
 local submenu = nil -- "language" or "subtitles" while that settings submenu is open
+local idle = false -- mpv is idle without a file, e.g. --player-operation-mode=pseudo-gui
 local pressed = nil -- hitbox name under the held left mouse button
 local hide_timer
 local last_tap = nil
@@ -19,6 +20,7 @@ local hitboxes = {}
 local C = {
     white = "&HFFFFFF&", panel = "&H3A3636&", track = "&H99FFFFFF&",
     shadow = "&H000000&", selected = "&H4E4A4A&",
+    window = "&H262222&", accent = "&HE48435&", -- Adwaita dark window_bg_color, blue accent_bg_color
 }
 
 -- Layout metrics, in GTK logical pixels (100% scaling).  Every element is placed relative to a window edge, the
@@ -52,6 +54,13 @@ local L = {
     row = {h = 32, radius = 7, inset = 11, sep = 13, heading = 35, heading_inset = 14, font = 18, icon = 14, gap = 8,
         radio = 18, bullet = 8, radio_alpha = 179},  -- menu radio: 14px + 1px padding + 1px 30% border
     pill = {w = 70, h = 34, gap = 3, pad = 10, margin = 11},
+    -- The idle page: a headerbar with an icon, text and an Open… button centered below it.
+    header = {h = 47, font = 18, controls_radius = 11, controls_alpha = 230},
+    idle_page = {
+        icon = 128, icon_alpha = 115, spacing = 36, title_spacing = 12,
+        title = 32, title_h = 32, description = 18, description_h = 22,
+        button_h = 44, button_pad = 32,
+    },
 }
 
 -- ASS drawings transcribed from the 16x16 Adwaita symbolic SVG path data.
@@ -71,6 +80,7 @@ local icon = {
     go_next = "m 4 2 b 4 1.734 4.105 1.48 4.293 1.293 b 4.684 0.902 5.316 0.902 5.707 1.293 l 11.707 7.293 b 11.895 7.48 12 7.734 12 8 b 12 8.266 11.895 8.52 11.707 8.707 l 5.707 14.707 b 5.316 15.098 4.684 15.098 4.293 14.707 b 4.105 14.52 4 14.266 4 14 b 4 13.734 4.105 13.48 4.293 13.293 l 9.586 8 4.293 2.707 b 4.105 2.52 4 2.266 4 2",
     rotate_left = "m 8.914 2 b 8.34 2.008 7.762 2.086 7.188 2.238 b 4.133 3.059 2 5.836 2 9 l 0 9 0 10 0.008 10 b 0.004 10.266 0.109 10.52 0.293 10.707 l 2.293 12.707 b 2.684 13.098 3.316 13.098 3.707 12.707 l 5.707 10.707 b 5.891 10.52 5.996 10.266 5.996 10 l 6 10 6 9 4 9 b 4 6.73 5.516 4.758 7.707 4.168 b 9.895 3.582 12.195 4.535 13.332 6.5 b 14.465 8.465 14.141 10.93 12.535 12.535 b 12.145 12.926 12.145 13.559 12.535 13.949 b 12.926 14.34 13.559 14.34 13.949 13.949 b 16.188 11.711 16.645 8.238 15.063 5.5 b 13.875 3.445 11.758 2.176 9.484 2.02 b 9.293 2.004 9.105 1.996 8.914 2",
     rotate_right = "m 7.086 2 b 7.66 2.008 8.238 2.086 8.813 2.238 b 11.867 3.059 14 5.836 14 9 l 16 9 16 10 15.992 10 b 15.996 10.266 15.891 10.52 15.707 10.707 l 13.707 12.707 b 13.316 13.098 12.684 13.098 12.293 12.707 l 10.293 10.707 b 10.105 10.52 10.004 10.266 10.004 10 l 10 10 10 9 12 9 b 12 6.73 10.484 4.758 8.293 4.168 b 6.105 3.582 3.805 4.535 2.668 6.5 b 1.535 8.465 1.859 10.93 3.465 12.535 b 3.855 12.926 3.855 13.559 3.465 13.949 b 3.074 14.34 2.441 14.34 2.051 13.949 b -0.188 11.711 -0.645 8.238 0.938 5.5 b 2.125 3.445 4.242 2.176 6.516 2.02 b 6.703 2.004 6.895 1.996 7.086 2",
+    video = "m 0.68 4 l 0 4 0 13 0.645 13 5 8.465 m 7 3.004 b 5.355 3.004 4 4.359 4 6.004 l 4 11.004 b 4 12.648 5.355 14.004 7 14.004 l 13 14.004 b 14.645 14.004 16 12.648 16 11.004 l 16 6.004 b 16 4.359 14.645 3.004 13 3.004 m 7 5.004 l 13 5.004 b 13.57 5.004 14 5.434 14 6.004 l 14 11.004 b 14 11.574 13.57 12.004 13 12.004 l 7 12.004 b 6.43 12.004 6 11.574 6 11.004 l 6 6.004 b 6 5.434 6.43 5.004 7 5.004",
     check = "m 13.754 4.66 b 13.93 4.461 14.016 4.199 14 3.934 b 13.981 3.668 13.859 3.422 13.66 3.246 b 13.461 3.07 13.199 2.984 12.934 3 b 12.668 3.02 12.422 3.141 12.246 3.34 l 5.949 10.535 3.707 8.293 b 3.316 7.902 2.684 7.902 2.293 8.293 b 2.105 8.48 2 8.734 2 9 b 2 9.266 2.105 9.52 2.293 9.707 l 5.293 12.707 b 5.488 12.902 5.758 13.012 6.031 13 b 6.309 12.992 6.57 12.867 6.754 12.66 l 13.754 4.66",
 }
 
@@ -108,7 +118,7 @@ end
 
 local function text(a, value, x, y, size, align, bold, alpha)
     a:new_event()
-    a:append(string.format("{\\an%d\\pos(%.1f,%.1f)\\fnAdwaita Sans\\fs%d\\b%d\\bord0\\shad0\\1c%s\\1a&H%02X&}%s", align or 7, x, y, size, bold and 1 or 0, C.white, alpha or 0, esc(value)))
+    a:append(string.format("{\\an%d\\pos(%.1f,%.1f)\\fnAdwaita Sans\\fs%d\\b%d\\bord0\\shad0\\1c%s\\1a&H%02X&}%s", align or 7, x, y, size, type(bold)=="number" and bold or (bold and 1 or 0), C.white, alpha or 0, esc(value)))
 end
 
 -- Width of a text() label, measured by libass on a hidden overlay drawn at the
@@ -421,7 +431,7 @@ local function schedule_hide()
     visible = true
     if hide_timer then hide_timer:kill() end
     hide_timer = mp.add_timeout(3, function()
-        if not popup then
+        if not popup and not idle then
             visible = false
             hitboxes = {}
             overlay:remove()
@@ -507,25 +517,73 @@ local function bound_keys()
     return keys
 end
 
+local function menu_popover(a,w,h,menu_button)
+    local keys,rows=bound_keys(),{}
+    for _,e in ipairs(menu_entries) do
+        rows[#rows+1]=e=="separator" and separator() or menu_item(e[1],keys[e[2].cmd],e[2].fn)
+    end
+    popover(a,w,h,menu_button,"below",236,rows)
+end
+
+-- The idle page: icon, title, description and an "Open…" pill button,
+-- stacked and centered in the area below the headerbar.
+local function idle_page(a,w,h)
+    local S=L.idle_page
+    local block=S.icon+S.spacing+S.title_h+S.title_spacing+S.description_h+S.spacing+S.button_h
+    local cx,y=w/2,(L.header.h+h-block)/2
+    shape(a,icon.video,cx-S.icon/2,y,S.icon,C.white,S.icon_alpha,false)
+    y=y+S.icon+S.spacing
+    text(a,"Watch Videos",cx,y+S.title_h/2,S.title,5,800)
+    y=y+S.title_h+S.title_spacing
+    text(a,"Drag and drop videos here",cx,y+S.description_h/2,S.description,5,false)
+    y=y+S.description_h+S.spacing
+    local label="Open…"
+    local bw=text_width(label,S.description,true,w,h)+2*S.button_pad
+    local x1,x2=cx-bw/2,cx+bw/2
+    round_rect(a,x1,y,x2,y+S.button_h,S.button_h/2,C.accent,0)
+    -- Adwaita lightens a hovered button by 10% of its foreground color.
+    if is_hovered(x1,y,x2,y+S.button_h) then round_rect(a,x1,y,x2,y+S.button_h,S.button_h/2,C.white,230) end
+    add_box("open",x1,y,x2,y+S.button_h,open_file)
+    text(a,label,cx,y+S.button_h/2,S.description,5,true)
+end
+
 local function render()
     local w, h = osd_size()
     hitboxes = {}
     if w < 1 or h < 1 or not visible then overlay:remove(); return end
     local a = assdraw.ass_new()
 
-    -- Showtime's .shade: a quiet edge gradient that keeps white controls
-    -- legible over bright video without dimming the middle of the picture.
-    shade(a,w,h)
+    if idle then
+        -- The idle page: a flat headerbar over the window
+        -- background, with the window controls' usual circle behind close.
+        rect(a,0,0,w,h,C.window,0)
+        text(a,"Video Player",w/2,L.header.h/2,L.header.font,5,true)
+        circle(a,w-L.edge,L.edge,L.header.controls_radius,C.white,L.header.controls_alpha)
+    else
+        -- Showtime's .shade: a quiet edge gradient that keeps white controls
+        -- legible over bright video without dimming the middle of the picture.
+        shade(a,w,h)
+    end
 
     -- Header controls, anchored to the top corners.
     local close_x=w-L.edge
-    icon_button(a,{name="fullscreen",x=L.edge,y=L.edge,
-        icon=mp.get_property_native("fullscreen") and icon.restore or icon.fullscreen,
-        action=function() mp.command("cycle fullscreen") end})
-    local menu_button=icon_button(a,{name="menu",x=close_x-L.header_spacing,y=L.edge,
+    if not idle then
+        icon_button(a,{name="fullscreen",x=L.edge,y=L.edge,
+            icon=mp.get_property_native("fullscreen") and icon.restore or icon.fullscreen,
+            action=function() mp.command("cycle fullscreen") end})
+    end
+    local menu_button=icon_button(a,{name="menu",x=close_x-L.header_spacing,y=L.edge,shadow=not idle,
         icon=icon.menu,action=function() toggle_popup("menu") end})
-    icon_button(a,{name="close",x=close_x,y=L.edge,radius=12,hit_radius=L.button.radius+2,
+    icon_button(a,{name="close",x=close_x,y=L.edge,radius=12,hit_radius=L.button.radius+2,shadow=not idle,
         icon=icon.close,action=function() mp.command("quit") end})
+
+    if idle then
+        idle_page(a,w,h)
+        if popup=="menu" then menu_popover(a,w,h,menu_button) else popup=nil end
+        overlay.res_x, overlay.res_y, overlay.data = w,h,a.text
+        overlay:update()
+        return
+    end
 
     -- Central transport controls.
     local cx,cy=w/2,h/2-L.transport_lift
@@ -561,11 +619,7 @@ local function render()
         icon=icon.gear,action=function() toggle_popup("settings") end})
 
     if popup=="menu" then
-        local keys,rows=bound_keys(),{}
-        for _,e in ipairs(menu_entries) do
-            rows[#rows+1]=e=="separator" and separator() or menu_item(e[1],keys[e[2].cmd],e[2].fn)
-        end
-        popover(a,w,h,menu_button,"below",236,rows)
+        menu_popover(a,w,h,menu_button)
     elseif popup=="settings" then
         local repeat_on=mp.get_property("loop-file","no")=="inf"
         local language=settings_item("Language",{chevron=true,submenu="language"})
@@ -682,5 +736,10 @@ mp.add_forced_key_binding("WHEEL_DOWN","adw-vol-down",function() mp.commandv("ad
 for _,p in ipairs({"pause","time-pos","duration","media-title","osd-dimensions","fullscreen","volume","mute","speed","loop-file","display-hidpi-scale"}) do mp.observe_property(p,"native",function() if visible then render() end end) end
 mp.register_event("file-loaded",function() schedule_hide(); render() end)
 mp.register_event("end-file",function() visible=true; render() end)
+mp.observe_property("idle-active","bool",function(_,v)
+    idle=v
+    if idle then popup,submenu=nil,nil end
+    schedule_hide(); render()
+end)
 mp.register_event("shutdown",function() overlay:remove() end)
 schedule_hide(); render()
