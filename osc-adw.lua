@@ -10,6 +10,7 @@ mp.set_property_native("title-bar", false)
 local overlay = mp.create_osd_overlay("ass-events")
 local visible = true
 local popup = nil -- "menu", "settings" or "volume" while that popover is open
+local pressed = nil -- hitbox name under the held left mouse button
 local hide_timer
 local last_tap = nil
 local hitboxes = {}
@@ -162,10 +163,12 @@ local function shade(a,w,h)
 end
 
 -- Circular icon button centered on (o.x, o.y).  Returns o so popovers and
--- neighbouring widgets can be positioned from it.
+-- neighbouring widgets can be positioned from it.  Like Showtime, the icon
+-- (not the hover background) shrinks while the button is held.
 local function icon_button(a,o)
     o.radius=o.radius or L.button.radius
     local r,hr,size=o.radius,o.hit_radius or o.radius+2,o.size or L.button.size
+    if pressed==o.name then size=size*0.8 end
     if is_hovered(o.x-hr,o.y-hr,o.x+hr,o.y+hr) then
         round_rect(a,o.x-r,o.y-r,o.x+r,o.y+r,r,C.white,217)
     end
@@ -453,8 +456,13 @@ local function render()
     overlay:update()
 end
 
+local function box_at(x,y)
+    for i=#hitboxes,1,-1 do local b=hitboxes[i]; if x>=b.x1 and x<=b.x2 and y>=b.y1 and y<=b.y2 then return b end end
+end
+
 local function activate(x,y)
-    for i=#hitboxes,1,-1 do local b=hitboxes[i]; if x>=b.x1 and x<=b.x2 and y>=b.y1 and y<=b.y2 then b.action(x,y); schedule_hide(); render(); return true end end
+    local b=box_at(x,y)
+    if b then b.action(x,y); schedule_hide(); render(); return true end
     if popup then
         popup=nil
         schedule_hide()
@@ -475,7 +483,17 @@ local function video_tap(x,y)
     last_tap={zone=zone,time=now}
 end
 
-mp.add_forced_key_binding("MBTN_LEFT","adw-click",function() local x,y=mouse(); if not activate(x,y) then video_tap(x,y) end end)
+-- Actions fire on button down; the release only ends the pressed look.
+mp.add_forced_key_binding("MBTN_LEFT","adw-click",function(e)
+    if e.event=="up" then
+        if pressed then pressed=nil; render() end
+    elseif e.event=="down" or e.event=="press" then
+        local x,y=mouse()
+        local b=e.event=="down" and box_at(x,y)
+        pressed=b and b.name or nil
+        if not activate(x,y) then video_tap(x,y) end
+    end
+end,{complex=true})
 mp.add_forced_key_binding("MOUSE_MOVE","adw-move",function() schedule_hide(); render() end)
 mp.add_forced_key_binding("MBTN_LEFT_DBL","adw-native-double",function() end) -- suppress mpv's default fullscreen binding
 mp.add_forced_key_binding("WHEEL_UP","adw-vol-up",function() mp.commandv("add","volume",5); popup="volume"; schedule_hide(); render() end)
